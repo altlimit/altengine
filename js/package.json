@@ -1,6 +1,6 @@
 {
   "name": "@altenginenet/sdk",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Official JavaScript/TypeScript SDK for altengine — datastore, search, realtime channels, end-user auth, blob storage, and containers.",
   "license": "MIT",
   "repository": {
