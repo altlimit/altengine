@@ -45,7 +45,7 @@
     "workflow_activate_version", "workflow_cancel", "workflow_create_workflow",
     "workflow_get_run", "workflow_get_version", "workflow_list_connections",
     "workflow_list_runs", "workflow_list_workflows", "workflow_publish_version",
-    "workflow_remove_connection", "workflow_set_schedule", "workflow_share_resource",
+    "workflow_remove_connection", "workflow_set_queue_trigger", "workflow_set_schedule", "workflow_share_resource",
     "workflow_signal",
     "workflow_start"
   ],
@@ -97,6 +97,7 @@
     "workflow_list_connections": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
     "workflow_publish_version": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
     "workflow_remove_connection": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
+    "workflow_set_queue_trigger": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
     "workflow_set_schedule": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
     "workflow_share_resource": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
     "workflow_cancel": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
