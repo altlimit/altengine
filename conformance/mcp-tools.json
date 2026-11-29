@@ -41,7 +41,9 @@
     "tasks_ack", "tasks_add", "tasks_cancel", "tasks_delete_queue", "tasks_get", "tasks_lease",
     "tasks_list", "tasks_list_queues", "tasks_purge_queue", "tasks_release",
     "tasks_reveal_webhook_secret", "tasks_rotate_webhook_secret", "tasks_run", "tasks_set_queue",
-    "usage_summary", "whoami"
+    "usage_summary", "whoami",
+    "workflow_cancel", "workflow_get_run", "workflow_list_runs", "workflow_list_workflows",
+    "workflow_signal", "workflow_start"
   ],
   "not_emulated": {
     "auth_issue_signin_code": "not implemented in the emulator yet",
@@ -84,6 +86,12 @@
     "static_list_files": "the emulator serves a directory (dev --static) and stores no deployments",
     "system_check_retry_cleanup": "platform staff only; checks a hosted deployment's own services",
     "system_check_run": "platform staff only; checks a hosted deployment's own services",
-    "system_check_status": "platform staff only; checks a hosted deployment's own services"
+    "system_check_status": "platform staff only; checks a hosted deployment's own services",
+    "workflow_cancel": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
+    "workflow_get_run": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
+    "workflow_list_runs": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
+    "workflow_list_workflows": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
+    "workflow_signal": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
+    "workflow_start": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine"
   }
 }
