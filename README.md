@@ -188,7 +188,7 @@ and a model that has not read them will confidently invent Lucene or SQL instead
 - **JS SDK**: push a `js/vX.Y.Z` tag matching `js/package.json` to publish
   `@altenginenet/sdk` to npm.
 - **Python SDK**: push a `python/vX.Y.Z` tag matching `python/pyproject.toml` to publish to PyPI.
-- **PHP SDK**: push a `php/vX.Y.Z` tag to mirror the version to [altengine-php](https://github.com/altlimit/altengine-php) for Composer.
+- **PHP SDK**: the standalone Composer distribution is frozen at its existing releases. The SDK source and tests are available in [`php/`](php/).
 
 ## Security
 
