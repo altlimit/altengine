@@ -1,6 +1,8 @@
 # CI for pull requests and non-release pushes: Go emulator tests + every SDK's
 # unit and conformance tests (each conformance suite spawns the locally-built
-# emulator, so emulator changes re-run them all).
+# emulator, so emulator changes re-run them all). A push to main or a php/v*
+# tag also mirrors php/ to the standalone Composer repository, but only after
+# the PHP matrix has passed on that same commit.
 name: CI
 
 on:
@@ -8,6 +10,9 @@ on:
   push:
     branches:
       - "main"
+    # Path filters are not evaluated for tag pushes, so every php/v* tag runs.
+    tags:
+      - "php/v*"
     paths:
       - "cli/**"
       - "js/**"
@@ -127,3 +132,45 @@ jobs:
       - name: Conformance tests
         working-directory: php
         run: vendor/bin/phpunit
+
+  # Split php/ into the standalone Composer repository. Its write-enabled deploy
+  # key is stored in PHP_MIRROR_DEPLOY_KEY on the source repository. Runs only
+  # when every leg of the PHP matrix succeeded for this commit; never forces, so
+  # an existing mirror tag or a newer mirror main is never rewritten.
+  mirror-php:
+    name: Mirror PHP SDK
+    needs: php
+    if: >-
+      success() && github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/php/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: mirror-php-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Split and push
+        env:
+          DEPLOY_KEY: ${{ secrets.PHP_MIRROR_DEPLOY_KEY }}
+        run: |
+          set -eu
+          umask 077
+          key="$RUNNER_TEMP/php-mirror-key"
+          hosts="$RUNNER_TEMP/php-mirror-known-hosts"
+          trap 'rm -f "$key" "$hosts"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$key"
+          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$hosts"
+          export GIT_SSH_COMMAND="ssh -i '$key' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$hosts'"
+          split=$(git subtree split --prefix=php HEAD)
+          case "$GITHUB_REF" in
+            refs/heads/main) dest=refs/heads/main ;;
+            refs/tags/php/v*) dest="refs/tags/${GITHUB_REF#refs/tags/php/}" ;;
+            *) exit 1 ;;
+          esac
+          git push git@github.com:altlimit/altengine-php.git "$split:$dest"
