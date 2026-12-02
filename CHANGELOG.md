@@ -5,6 +5,22 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
 
 ## Unreleased
 
+### Emulator
+
+- **Container services run locally.** A service is a container on your Docker daemon:
+  `PUT /v1/container/{instance}/services/{name}` records a definition (an `image`, or
+  `build.dockerfile` with the instance's `allowDockerfiles`), and its first request or a
+  `start` builds and starts it. It answers at `/run/{instance}--{service}/` (the default
+  service also at `/run/{instance}/`), forwarded with the hosted header handling, and
+  `env.container.request` / `env.container.service` reach it from a function. The routes, the
+  eight MCP tools (`container_service_*`, `container_secrets_set`) and the binding share one
+  implementation. Secrets, `rotate-key`, logs, build logs, `maxServices`,
+  `maxServicesMonthlyUsd` and `onServiceChange` work as hosted.
+- Local services never sleep and are not billed; definitions and secrets are kept in memory;
+  `build.context` answers `501`. See "Not emulated" in `cli/README.md`.
+- `altengine dev` removes its service containers on Ctrl-C and `SIGTERM`, and deleting a
+  container instance now cancels its running jobs and removes its services.
+
 ### SDKs
 
 - JS, Python and PHP skip automatic retries for datastore puts that contain a server-generated key.

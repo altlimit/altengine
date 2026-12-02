@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -22,17 +23,54 @@ type Handler struct {
 	reg   *control.Registry
 	auth  *auth.Store
 	store *Store
+	// services holds the instance's long-lived services (services.go).
+	services *Services
 	// mux is the emulator's own router, used to invoke a completion function in-process —
 	// the same technique the functions bindings use, so the callback goes through the real
 	// invocation path rather than a second implementation of it.
 	mux http.Handler
+	// host is the address this emulator listens on, for a service's `url` when the request
+	// that asks carries no usable Host (an in-process one).
+	host string
 }
 
 func NewHandler(reg *control.Registry, a *auth.Store, store *Store, mux http.Handler) *Handler {
 	h := &Handler{reg: reg, auth: a, store: store, mux: mux}
 	store.OnComplete(h.invokeOnComplete)
+	return h.WithServices(NewServices(nil))
+}
+
+// WithServices swaps the service store — in tests, for one with a fake runner.
+func (h *Handler) WithServices(s *Services) *Handler {
+	h.services = s
+	s.OnChange(h.invokeOnServiceChange)
 	return h
 }
+
+// WithHost tells the handler where this emulator answers: the address a service's `url` names,
+// the label its containers carry, and the host a service's blob URL is built from.
+func (h *Handler) WithHost(addr string) *Handler {
+	h.host = addr
+	// An address the emulator listens on is not always one a caller can use: bound to every
+	// interface, it is reached on this machine at loopback.
+	if host, port, err := net.SplitHostPort(addr); err == nil && (host == "" || isUnspecified(host)) {
+		h.host = net.JoinHostPort("127.0.0.1", port)
+	}
+	h.services.WithAddr(addr)
+	return h
+}
+
+// Drop forgets an instance's jobs and services, stopping whatever of them is running. A
+// container that could not be removed is named in the log: there is nobody to return it to.
+func (h *Handler) Drop(instanceID string) {
+	h.store.Drop(instanceID)
+	if err := h.services.Drop(instanceID); err != nil {
+		log.Printf("[container] deleting instance %s: a service's container could not be removed and may still be running: %v", instanceID, err)
+	}
+}
+
+// Close removes every service container the emulator started.
+func (h *Handler) Close() error { return h.services.Close() }
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	p := "/v1/container/{instance}"
@@ -41,8 +79,20 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	// Before {id}, or "sizes" is read as a job id.
 	mux.HandleFunc("GET "+p+"/sizes", common.Wrap(h.sizes))
 	mux.HandleFunc("GET "+p+"/{id}", common.Wrap(h.get))
-	mux.HandleFunc("GET "+p+"/{id}/logs", common.Wrap(h.logs))
+	// `GET /{id}/logs` and `GET /services/{name}` are the same shape, and the router refuses
+	// two patterns neither of which is the more specific. So one pattern takes both and tells
+	// them apart: no job is called "services".
+	mux.HandleFunc("GET "+p+"/{id}/{sub}", common.Wrap(func(w http.ResponseWriter, r *http.Request) error {
+		switch {
+		case r.PathValue("id") == "services":
+			return h.serviceGet(w, r, r.PathValue("sub"))
+		case r.PathValue("sub") == "logs":
+			return h.logs(w, r)
+		}
+		return common.NotFound("not found")
+	}))
 	mux.HandleFunc("POST "+p+"/{id}/cancel", common.Wrap(h.cancel))
+	h.registerServices(mux)
 }
 
 // resolve authenticates and loads the instance.
@@ -177,7 +227,14 @@ func (h *Handler) invokeOnComplete(instanceID string, cfg Config, job *Job) {
 		"cost_usd":   job.CostUSD,
 		"error":      job.Error,
 	})
-	// Marked as a trigger: a completion addressed to a function that no longer exists must 404,
+	h.invokeFunction(fnInstance, fnName, payload, "completion function "+cfg.OnComplete, "job "+job.ID)
+}
+
+// invokeFunction calls one of the org's functions with the `container` trigger, in-process
+// through the emulator's own router — what a job's completion and a service's change of status
+// both do. Bounded: the caller is a goroutine with other work, awaiting the tenant's code.
+func (h *Handler) invokeFunction(fnInstance, fnName string, payload []byte, what, about string) {
+	// Marked as a trigger: a call addressed to a function that no longer exists must 404,
 	// not reach the instance's default function.
 	req := common.WithTrigger(httptest.NewRequest(http.MethodPost, "/fn/"+fnInstance+"/"+fnName, bytes.NewReader(payload)), "container")
 	req.Header.Set("content-type", "application/json")
@@ -192,10 +249,10 @@ func (h *Handler) invokeOnComplete(instanceID string, cfg Config, job *Job) {
 	select {
 	case <-done:
 		if rec.Code >= 400 {
-			log.Printf("[container] completion function %s returned %d for job %s", cfg.OnComplete, rec.Code, job.ID)
+			log.Printf("[container] %s returned %d for %s", what, rec.Code, about)
 		}
 	case <-time.After(30 * time.Second):
-		log.Printf("[container] completion function %s timed out for job %s", cfg.OnComplete, job.ID)
+		log.Printf("[container] %s timed out for %s", what, about)
 	}
 }
 

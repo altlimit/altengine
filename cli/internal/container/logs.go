@@ -57,6 +57,8 @@ type logBuffer struct {
 	// dropped counts what fell off the front, so a truncated log can say so instead of
 	// quietly looking complete.
 	dropped int
+	// what names whose output this is in that note: "" is a job, else a service or its build.
+	what string
 }
 
 func newLogBuffer() *logBuffer { return &logBuffer{} }
@@ -97,7 +99,11 @@ func (b *logBuffer) page(from int) LogPage {
 		page.Cursor = &next
 	}
 	if from == 0 && b.dropped > 0 {
-		page.Note = "this job printed more than the local buffer keeps; the oldest lines were dropped"
+		what := b.what
+		if what == "" {
+			what = "job"
+		}
+		page.Note = "this " + what + " printed more than the local buffer keeps; the oldest lines were dropped"
 	}
 	return page
 }

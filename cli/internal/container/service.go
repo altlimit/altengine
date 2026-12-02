@@ -1,5 +1,6 @@
 // Package container emulates the altengine container service: a Docker image run as a
-// background job for as long as the work takes.
+// background job for as long as the work takes, or as a long-lived service that answers HTTP.
+// This file is jobs; services are in services.go, and say there what is and is not faithful.
 //
 // # WHAT IS FAITHFUL, AND WHAT IS NOT
 //
@@ -95,6 +96,20 @@ type Config struct {
 	// BlobStore is the blob instance a job launched here may reach, by name. Empty means a job
 	// gets no blob credential at all — which is what an instance that has not set it does.
 	BlobStore string `json:"blobStore,omitempty"`
+
+	// Services (services.go). Each is a bound, as everything above is.
+
+	// MaxServices is how many services this instance may hold.
+	MaxServices int `json:"maxServices"`
+	// MaxServicesMonthlyUSD is what all of this instance's services may cost in a month if every
+	// one ran the whole time. Checked when a service is deployed, exactly as hosted — nothing is
+	// billed here, but a deploy refused there for this must be refused here.
+	MaxServicesMonthlyUSD float64 `json:"maxServicesMonthlyUsd"`
+	// AllowDockerfiles says whether a service may be built from a Dockerfile. Off by default: a
+	// Dockerfile names its own base image, so it is not bound by AllowedImages.
+	AllowDockerfiles bool `json:"allowDockerfiles"`
+	// OnServiceChange is the function told when a service becomes ready, fails or is stopped.
+	OnServiceChange string `json:"onServiceChange,omitempty"`
 }
 
 // DefaultConfig is what a new instance starts with. AllowedImages is EMPTY, and that is the
@@ -106,6 +121,9 @@ func DefaultConfig() Config {
 		MaxTimeoutMS:  DefaultTimeoutMS,
 		MaxConcurrent: 2,
 		MaxJobCostUSD: 1,
+
+		MaxServices:           DefaultMaxServices,
+		MaxServicesMonthlyUSD: DefaultMaxServicesMonthlyUSD,
 	}
 }
 
@@ -142,6 +160,16 @@ func ParseConfig(raw map[string]any) Config {
 	}
 	if v, ok := raw["blobStore"].(string); ok {
 		c.BlobStore = strings.TrimSpace(v)
+	}
+	if v, ok := numOf(raw["maxServices"]); ok {
+		c.MaxServices = int(math.Min(math.Max(0, math.Floor(v)), MaxServicesCeiling))
+	}
+	if v, ok := numOf(raw["maxServicesMonthlyUsd"]); ok {
+		c.MaxServicesMonthlyUSD = math.Min(math.Max(0, v), MaxServicesMonthlyUSDCeiling)
+	}
+	c.AllowDockerfiles = raw["allowDockerfiles"] == true
+	if v, ok := raw["onServiceChange"].(string); ok && onCompleteRe.MatchString(strings.TrimSpace(v)) {
+		c.OnServiceChange = strings.TrimSpace(v)
 	}
 	return c
 }

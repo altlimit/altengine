@@ -65,7 +65,9 @@
       "get": "read",
       "list": "read",
       "cancel": "write",
-      "logs": "read"
+      "logs": "read",
+      "request": "write",
+      "service": "read"
     },
     "datastore": {
       "put": "write",

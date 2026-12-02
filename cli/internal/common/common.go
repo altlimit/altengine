@@ -303,3 +303,19 @@ func Caller(ctx context.Context) string {
 	c, _ := ctx.Value(callerKey{}).(string)
 	return c
 }
+
+type servicePathKey struct{}
+
+// WithServicePath carries the path and query a function's `env.container.request` sends to a
+// container service. Context rather than the request's own URL, because the emulator's router
+// cleans a path before a handler sees it and a function's request must reach the service as it
+// was written. Context only, so no network caller can set one.
+func WithServicePath(ctx context.Context, pathAndQuery string) context.Context {
+	return context.WithValue(ctx, servicePathKey{}, pathAndQuery)
+}
+
+// ServicePath is the path and query WithServicePath set.
+func ServicePath(ctx context.Context) (string, bool) {
+	p, ok := ctx.Value(servicePathKey{}).(string)
+	return p, ok
+}

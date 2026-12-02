@@ -94,6 +94,9 @@ type call struct {
 	// equivalent to keeps the emulator's HTTP surface identical to the hosted one — inventing
 	// an endpoint here would be a route that works locally and 404s in production.
 	custom func(b *bindings, t target, args []goja.Value) (any, error)
+	// customVM is `custom` for the one method whose answer is not data but an object of the
+	// runtime's own: container.request resolves to a Response, which only the runtime can build.
+	customVM func(vm *goja.Runtime, b *bindings, t target, args []goja.Value) (goja.Value, error)
 	// unavailable marks a method that exists hosted and cannot run here, carrying the
 	// sentence the caller gets instead. Only automation uses it: its runs happen on
 	// enrolled desktops, and there is no local stand-in for an office full of PCs.
@@ -159,6 +162,14 @@ func (b *bindings) invoke(vm *goja.Runtime, service, name string, m call, grants
 	// After the grant, deliberately: a call the grant would have refused says so here too.
 	if m.unavailable != "" {
 		return nil, fmt.Errorf("env.%s.%s: %s", service, name, m.unavailable)
+	}
+
+	if m.customVM != nil {
+		v, err := m.customVM(vm, b, t, args)
+		if err != nil {
+			return nil, fmt.Errorf("env.%s.%s: %w", service, name, err)
+		}
+		return v, nil
 	}
 
 	if m.custom != nil {
@@ -795,6 +806,16 @@ var serviceMethods = map[string]map[string]call{
 					q.Set("cursor", c)
 				}
 				return fmt.Sprintf("/v1/container/%s/%s/logs?%s", esc(t.instance), esc(argStr(a, 1)), q.Encode()), nil
+			},
+		},
+		// Container SERVICES — long-lived endpoints. `request` sends one a Request and resolves
+		// to its Response, through the same forwarder its address is served by; it is how a
+		// service with `public: false` is reached at all. See servicebinding.go.
+		"request": {level: auth.Write, minArgs: 3, customVM: containerRequest},
+		"service": {
+			method: "GET", level: auth.Read, minArgs: 2, unwrap: "service",
+			path: func(t target, a []goja.Value) (string, error) {
+				return containerServicePath(t, argStr(a, 1)), nil
 			},
 		},
 	},

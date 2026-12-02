@@ -119,6 +119,18 @@ const done = await jobs.wait(job.id);
 console.log(done.exit_code, (await jobs.logs(job.id)).lines);
 ```
 
+A container instance also holds **services**: an image run as a long-lived HTTP endpoint instead
+of a job. Locally a service is a container on your Docker daemon, started by its first request
+and answering at `http://127.0.0.1:9191/run/<instance>--<service>/`:
+
+```ts
+const services = ae.container("myapp").services;
+await services.deploy("api", { image: "nginx:alpine", port: 80, health: { path: "/" } });
+await services.start("api");
+const api = await services.waitUntilRunning("api");
+console.log(api.url);
+```
+
 Drop `dev: true` and the SDK targets production (`https://api.altengine.net`) —
 get an API key at [www.altengine.net](https://www.altengine.net). The calls above behave the
 same there; what the emulator does not reproduce (billing, plan-level limits, TOTP and passkeys,

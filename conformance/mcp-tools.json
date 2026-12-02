@@ -20,6 +20,9 @@
     "channel_list_rooms", "channel_presence", "channel_publish",
     "container_cancel_job", "container_get_job", "container_job_logs", "container_list_jobs",
     "container_run", "container_sizes",
+    "container_secrets_set", "container_service_deploy", "container_service_get", "container_service_list",
+    "container_service_logs", "container_service_remove", "container_service_start", "container_service_stop",
+    "domain_add", "domain_get", "domain_list", "domain_recheck", "domain_remove", "domain_repoint",
     "create_instance",
     "datastore_aggregate", "datastore_create_index", "datastore_delete", "datastore_get",
     "datastore_list_collections", "datastore_list_indexes", "datastore_put", "datastore_query",
@@ -105,6 +108,12 @@
     "workflow_list_runs": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
     "workflow_list_workflows": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
     "workflow_signal": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
-    "workflow_start": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine"
+    "workflow_start": "Workflow (private beta) runs on hosted Cloudflare Workflows; the emulator has no workflow engine",
+    "domain_add": "custom domains are registered with the hosted edge; the emulator serves no hostnames of its own",
+    "domain_get": "custom domains are registered with the hosted edge; the emulator serves no hostnames of its own",
+    "domain_list": "custom domains are registered with the hosted edge; the emulator serves no hostnames of its own",
+    "domain_recheck": "custom domains are registered with the hosted edge; the emulator serves no hostnames of its own",
+    "domain_remove": "custom domains are registered with the hosted edge; the emulator serves no hostnames of its own",
+    "domain_repoint": "custom domains are registered with the hosted edge; the emulator serves no hostnames of its own"
   }
 }

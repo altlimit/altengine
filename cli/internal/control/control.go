@@ -240,11 +240,15 @@ func defaultConfig(service string) map[string]any {
 	case "container":
 		// allowedImages is EMPTY on purpose — a new instance runs nothing until someone says
 		// what it may run. See internal/container.
+		// The service bounds are seeded too, so reading the config shows what a deploy is held to.
 		return map[string]any{
-			"allowedImages": []any{},
-			"maxTimeoutMs":  300000,
-			"maxConcurrent": 2,
-			"maxJobCostUsd": 1,
+			"allowedImages":         []any{},
+			"maxTimeoutMs":          300000,
+			"maxConcurrent":         2,
+			"maxJobCostUsd":         1,
+			"maxServices":           3,
+			"maxServicesMonthlyUsd": 25,
+			"allowDockerfiles":      false,
 		}
 	case "tasks":
 		// Queues are not config: they are created and changed through their own routes. A finished

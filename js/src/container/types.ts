@@ -64,3 +64,73 @@ export interface ContainerSizes {
   max_timeout_ms: number;
   max_concurrent: number;
 }
+
+// --- services: long-lived HTTP endpoints ---------------------------------------------------------
+
+export type ServiceStatus = "idle" | "building" | "starting" | "running" | "asleep" | "stopped" | "failed";
+
+/** What `services.deploy` sends: the whole definition, every time. */
+export interface ServiceDefinition {
+  /** A public image on the instance's allowed-images list. Exactly one of `image` and `build`. */
+  image?: string;
+  build?: {
+    /** The Dockerfile's text, at most 64 KB. No build arguments, no secrets. */
+    dockerfile: string;
+    /** A path prefix in the instance's blob store, used as the build context so `COPY` works.
+     *  Such an image is private to the service and is rebuilt only on `rebuild`. */
+    context?: string;
+  };
+  /** Build again even though the Dockerfile is unchanged. */
+  rebuild?: boolean;
+  /** Overrides the image's own command. */
+  cmd?: string[];
+  /** The port the service listens on. Default 8080. Also given to it as `PORT`. */
+  port?: number;
+  /** `small` (default), `medium` or `large`. */
+  size?: string;
+  /** Plain variables. Not for secrets: `get` returns these. Names starting `AE_`, and `PORT`,
+   *  are reserved. */
+  env?: Record<string, string>;
+  /** Names of the instance's secrets to give the service as environment variables. */
+  secrets?: string[];
+  /** A path that answers 2xx when the service is ready. */
+  health?: { path: string };
+  /** `idle` (default) stops it when no request is in flight and wakes it on the next; `never`
+   *  keeps it up once started. */
+  sleep?: "idle" | "never";
+  /** Default true. False gives it no address: only a function can call it. */
+  public?: boolean;
+  /** Give it a token for the instance's blob store. */
+  blob?: "read" | "write";
+  /** Make it the service the instance's own address serves. */
+  default?: boolean;
+}
+
+export interface Service {
+  name: string;
+  status: ServiceStatus;
+  /** Why it is failed or stopped, when there is something to say. */
+  error: string | null;
+  /** Where it answers. Null when it has no public address. */
+  url: string | null;
+  default: boolean;
+  public: boolean;
+  /** The image reference, or `"dockerfile"` for a service built from one. */
+  image: string;
+  size: string;
+  port: number;
+  sleep: "idle" | "never";
+  cmd: string[] | null;
+  env: Record<string, string>;
+  /** Names only. */
+  secrets: string[];
+  health_path: string | null;
+  blob: "read" | "write" | null;
+  /** Machine time billed so far this UTC month. */
+  cost_usd: number;
+  /** What it would cost if its machine ran all month. */
+  monthly_max_usd: number;
+  last_ran_at: number | null;
+  created_at: number;
+  updated_at: number;
+}

@@ -308,7 +308,7 @@ data across if you need it.
 
 > **Keep it on localhost.** The emulator has no authentication by design: any bearer token gets
 > full access, `/mcp` is served unauthenticated, functions run whatever JavaScript you deploy to
-> them, and containers start jobs on your local Docker daemon. `--host 0.0.0.0` therefore puts a
+> them, and containers start jobs and services on your local Docker daemon. `--host 0.0.0.0` therefore puts a
 > JavaScript runtime and your Docker daemon on the network for anyone who can reach the port.
 > It is a development tool, not a sandbox — run only code you trust in it. See
 > [SECURITY.md](../SECURITY.md).
@@ -574,6 +574,66 @@ delete or message:
 The queue must exist when the rule is saved. Events are best effort — a write never waits for or
 fails because of one — and a chain more than 8 deep (a function writing what triggers it) is cut.
 
+### Containers — `/v1/container/{instance}`
+
+Jobs and services run on **your Docker daemon**; without one every call that would start
+something answers `503 UNAVAILABLE`. Org API keys only. An instance runs nothing until its
+`allowedImages` config names an image.
+
+**Jobs** — an image run once, in the background:
+
+| Method & path | Purpose |
+|---|---|
+| `POST /` | start a job `{image, size?, cmd?, env?, timeout_ms?}` → `201 {job}` — `write` |
+| `GET  /` · `GET /{id}` · `GET /{id}/logs` | list (`?status&limit&before`), read one, read its output |
+| `POST /{id}/cancel` | stop a running job — `write` |
+| `GET  /sizes` | the sizes, and this instance's allowed images and limits |
+
+**Services** — a named, long-lived container that answers HTTP:
+
+| Method & path | Purpose |
+|---|---|
+| `PUT /services/{name}` | create or replace the definition → `{service, created}` (201 when created) — `full` |
+| `GET /services` · `GET /services/{name}` | list / read one |
+| `POST /services/{name}/start` · `/stop` | start now (also retries a failed one) / stop — `write` |
+| `POST /services/{name}/rotate-key` | new `AE_ORIGIN_AUTH`; a running service restarts — `full` |
+| `DELETE /services/{name}` | remove it and its container → `{removed: true}` — `full` |
+| `GET /services/{name}/logs` · `/build-log` | what the container, or its image build, printed |
+| `GET /secrets` · `PUT /secrets` | secret names / `{set: {NAME: value}, unset: [NAME]}` (`full`); values are never returned |
+
+A definition is `{image | build: {dockerfile}, port?, size?, cmd?, env?, secrets?, health?: {path},
+sleep?, public?, blob?, default?, rebuild?}` with the hosted rules: an unknown field is refused,
+`image` must be in `allowedImages`, `build` needs `allowDockerfiles`, and the instance's
+`maxServices` (default 3) and `maxServicesMonthlyUsd` (default 25, checked against what the
+services would cost hosted) bound how many it holds.
+
+Deploying builds and starts nothing: a service is `idle` until its first request, a `start`, or
+a function's first `env.container.request`. Then it is `building` (a Dockerfile only), `starting`
+and `running`; `stopped` by its owner, which a request does not wake; or `failed`, with `error`
+saying why. A failed build is tried again only by `start` or a new deploy.
+
+A service answers on the emulator at a path, since there is no wildcard DNS on your machine:
+
+```
+http://127.0.0.1:9191/run/<instance>--<service>/…   one named service
+http://127.0.0.1:9191/run/<instance>/…              the instance's default service
+```
+
+Requests are forwarded as hosted: `x-ae-*`, `x-altengine-*`, `x-forwarded-*` and `forwarded`
+headers a client sends are dropped, `x-forwarded-for` / `-proto` / `-host`, `x-ae-request-id` and
+`x-ae-origin-auth` (equal to the container's `AE_ORIGIN_AUTH`) are set, streamed bodies and
+WebSocket upgrades pass through, a service that is not up answers `503` with `Retry-After`, and one
+with `public: false` is a `404` — a function reaches it with
+`env.container.request({ instance }, "<service>", request)`. The container gets the definition's
+`env`, its named secrets, `PORT`, `AE_SERVICE` and `AE_ORIGIN_AUTH`, and with `blob` the same
+`AE_BLOB_URL` and `AE_BLOB_TOKEN` a job gets. Its port is published on `127.0.0.1` only, and its
+container is removed when the service is stopped or removed, when its instance is deleted and
+when the emulator exits. The instance's `onServiceChange` function is called, as for `onComplete`,
+with `{name, status, previous_status, reason, instance, at, url}` when a service becomes ready,
+fails or is stopped.
+
+What differs from hosted is listed under [Not emulated](#not-emulated).
+
 ## Quick examples
 
 ```bash
@@ -622,7 +682,7 @@ internal/channel/           in-memory rooms/connections + JWT + WebSocket
 internal/identity/          auth data plane: end-user store, identity tokens, row rules
 internal/functions/         function runtime, bindings, egress rules, scheduler
 internal/blob/              objects, signed URLs, multipart, public host
-internal/container/         jobs on the local Docker daemon
+internal/container/         jobs and services on the local Docker daemon
 internal/devsite/           `dev --static` site server
 internal/manifest/          Deploy to AltEngine manifests: parse, plan, apply, local sites
 internal/mcp/               the MCP endpoint
@@ -644,6 +704,33 @@ but is lenient on sort *direction*.
 **Tasks** run in the emulator process: a task is delivered within about a second of falling
 due, a delivery a restart interrupts is retried once its lease runs out, and a trigger that cannot
 be enqueued is logged to the terminal rather than raised as a console notice.
+
+**Container services** run on your Docker daemon rather than on the hosted provider, and differ
+in these ways:
+
+- **Nothing sleeps.** `sleep` is checked and returned, but a local service stays up once
+  started, so `asleep` never occurs. Nothing is billed (`cost_usd` is always 0) and an idle
+  service never expires.
+- **Definitions and secrets are kept in memory**, as jobs are: restarting the emulator forgets
+  them, and its exit removes every service's container. Containers a killed emulator left behind
+  are removed the next time it starts a service on the same address; by hand,
+  `docker rm -f $(docker ps -aq --filter label=altengine.service)`.
+- **A Dockerfile is built by your own Docker, unchecked.** Hosted refuses some Dockerfiles
+  (private registries, a variable in an image name, `ONBUILD`, cache and secret mounts, …); here
+  only the 64 KB limit applies, so one that builds locally may still be refused hosted.
+- **`build.context` is not emulated** and answers `501 UNIMPLEMENTED`: the local blob store is not
+  a directory tree to hand `docker build`. A Dockerfile builds from its text alone.
+- **A changed definition replaces the container** before the new image is built; hosted keeps the
+  previous one serving while it builds. A container that exits is not restarted: the service is
+  `failed` once a request finds it gone, and `start` brings it back.
+- **`blob: "read"` bounds nothing**: the data plane is dev-open, so the token it is given can
+  write too. `onServiceChange` is delivered once, with no retry.
+- **A path, not a hostname.** A service that emits root-absolute URLs (`/assets/app.js`, a
+  redirect to `/login`) has them resolve against the emulator rather than under
+  `/run/<instance>--<service>/`. The container's own `127.0.0.1` port is logged when it starts.
+- **A function gets a service's response whole.** `env.container.request` buffers the body (up
+  to 32 MB, as text) because this runtime's bodies are strings; hosted it streams.
+- **A manifest cannot declare a container instance or its services** (`altengine dev deploy`).
 
 **Static deployments** are not stored locally — `altengine dev --static ./dist` serves a directory
 instead, which is what a dev loop wants. `/v1/static` answers `501 UNIMPLEMENTED` naming that,

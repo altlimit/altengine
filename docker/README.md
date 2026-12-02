@@ -40,8 +40,8 @@ docker run --rm -p 127.0.0.1:9191:9191 ghcr.io/altlimit/altengine
   set the variable to its name.
 - **The SDKs read `ALTENGINE_URL`.** Set it on your app to `http://altengine:9191`, and pass any
   non-empty API key.
-- **Container jobs answer 503.** The image has no Docker daemon. If you need the containers
-  service, run `altengine dev` on the host.
+- **Container jobs and services answer 503.** The image has no Docker daemon. If you need the
+  containers service, run `altengine dev` on the host.
 - **Automation and static deploys are hosted-only**, as with the binary.
 
 ## Samples
@@ -373,5 +373,5 @@ gh attestation verify oci://ghcr.io/altlimit/altengine:0.2.42 --repo altlimit/al
 | `startup error: ... /data/...: permission denied` | A bind-mounted folder the container's user can't write to. Create the folder before starting, and add `user: "<uid>:<gid>"` (see [Data in a project folder](#data-in-a-project-folder)). Or use a named volume. |
 | `the deploy endpoint only answers requests from this machine` | `altengine dev deploy` was run from the host. Use `docker compose exec altengine /altengine dev deploy ...`. |
 | A browser can't open a blob upload URL or a channel `ws_endpoint` | These URLs are built from the Host the request used, so a request made to `altengine:9191` returns `altengine:9191` URLs, which only containers can resolve. Have the browser make that request itself, through `http://127.0.0.1:9191`, or replace the host in the URL before handing it to the browser. |
-| Container jobs return 503 | The image has no Docker. Run `altengine dev` on the host for the containers service. |
+| Container jobs and services return 503 | The image has no Docker. Run `altengine dev` on the host for the containers service. |
 | `refusing to reset /data: it has no control.json` | `/data` holds files the emulator did not write. Point `--data` somewhere else, or empty the volume (`docker compose down -v`). |

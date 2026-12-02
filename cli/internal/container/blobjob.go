@@ -56,13 +56,23 @@ func containerOrigin(r *http.Request) string {
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	host := r.Host
-	if h, port, err := net.SplitHostPort(host); err == nil && isLoopback(h) {
-		host = net.JoinHostPort(dockerHostAlias, port)
-	} else if isLoopback(host) {
-		host = dockerHostAlias
+	return scheme + "://" + containerHost(r.Host)
+}
+
+// containerHost is a host[:port] of this emulator as a container must spell it: a loopback or
+// unspecified address is the container's own, so it becomes the daemon's name for the machine.
+func containerHost(host string) string {
+	if h, port, err := net.SplitHostPort(host); err == nil && (h == "" || isLoopback(h) || isUnspecified(h)) {
+		return net.JoinHostPort(dockerHostAlias, port)
+	} else if isLoopback(host) || isUnspecified(host) {
+		return dockerHostAlias
 	}
-	return scheme + "://" + host
+	return host
+}
+
+func isUnspecified(host string) bool {
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsUnspecified()
 }
 
 func isLoopback(host string) bool {

@@ -1,5 +1,6 @@
 import { Http, seg } from "../http.js";
 import { sleep } from "../poll.js";
+import { ContainerServices } from "./services.js";
 import type {
   ContainerSizes,
   Job,
@@ -30,6 +31,8 @@ const TERMINAL = new Set<string>(["done", "failed", "canceled"]);
  */
 export class ContainerClient {
   readonly instance: string;
+  /** The instance's long-lived services: HTTP endpoints at their own address. */
+  readonly services: ContainerServices;
   private readonly http: Http;
   private readonly base: string;
 
@@ -37,6 +40,7 @@ export class ContainerClient {
     this.http = http;
     this.instance = instance;
     this.base = `/v1/container/${seg(instance)}`;
+    this.services = new ContainerServices(http, instance);
   }
 
   /**

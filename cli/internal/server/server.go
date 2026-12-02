@@ -79,6 +79,7 @@ type Server struct {
 	mail *mailbox.Service
 	smtp *mailbox.SMTPServer
 	task *tasks.Service
+	ctr  *container.Handler
 
 	site   *devsite.Server
 	siteLn net.Listener
@@ -137,9 +138,10 @@ func New(opts Options) (*Server, error) {
 
 	// Containers, after functions: a job's completion callback is a function invocation
 	// dispatched into this same mux, so the route it targets has to be mounted already.
-	// Jobs live in memory only — a container that outlives the emulator process is not
-	// something a restart should adopt.
-	container.NewHandler(reg, a, container.NewStore(nil), mux).Register(mux)
+	// Jobs and services live in memory only — a container that outlives the emulator process is
+	// not something a restart should adopt, so Close removes the services' containers.
+	ctrHandler := container.NewHandler(reg, a, container.NewStore(nil), mux).WithHost(opts.Addr)
+	ctrHandler.Register(mux)
 
 	// Mailbox, after functions and channels: a route hands an arriving message to a function
 	// (dispatched into this same mux) or publishes it into the hub. Messages and their files live
@@ -190,6 +192,7 @@ func New(opts Options) (*Server, error) {
 	reg.OnDelete("search", srMgr.DropInstance)
 	reg.OnDelete("auth", idMgr.Drop)
 	reg.OnDelete("blob", blobStore.Drop)
+	reg.OnDelete("container", ctrHandler.Drop)
 	// A blob instance a mailbox keeps its files in is refused, as hosted.
 	reg.OnBeforeDelete("blob", mailSvc.GuardBlobDelete)
 	reg.OnDelete("mailbox", mailSvc.Drop)
@@ -221,7 +224,7 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("/v1/static", staticStub)
 	mux.HandleFunc("/v1/static/", staticStub)
 
-	srv := &Server{opts: opts, mux: mux, fn: fnHandler, reg: reg, lim: newLimiter(), blob: blobStore, mail: mailSvc, task: taskSvc}
+	srv := &Server{opts: opts, mux: mux, fn: fnHandler, reg: reg, lim: newLimiter(), blob: blobStore, mail: mailSvc, task: taskSvc, ctr: ctrHandler}
 
 	// Manifest deploys: the same "Deploy to AltEngine" manifest the hosted deploy page takes,
 	// applied through this mux. A static instance is a site served on a port of its own, kept in
@@ -306,15 +309,23 @@ func (s *Server) Deploy(ctx context.Context, req manifest.Request) (*manifest.Re
 	return resp, nil
 }
 
-// Close stops the listeners New opened (deployed sites, the --static site, SMTP). For tests and
-// for a clean restart; ListenAndServe's own server is the caller's to stop.
-func (s *Server) Close() {
+// Close stops the listeners New opened (deployed sites, the --static site, SMTP) and removes the
+// containers of every container service. For tests, for a clean restart and for the process's
+// own exit; ListenAndServe's own server is the caller's to stop.
+//
+// The error is a service container Docker would not remove: it may still be running, holding
+// its port, with nothing left to stop it.
+func (s *Server) Close() error {
 	if s.sites != nil {
 		s.sites.Close()
 	}
 	if s.siteLn != nil {
 		_ = s.siteLn.Close()
 	}
+	if s.ctr != nil {
+		return s.ctr.Close()
+	}
+	return nil
 }
 
 // addrParts splits the API address into the host sites bind to, the host URLs name (loopback for
@@ -394,7 +405,8 @@ func (s *Server) ListenAndServe() error {
 	log.Printf("  auth service:   /v1/auth/{instance} — one-time codes are printed here")
 	log.Printf("  functions:      /fn/{instance}/{function} — console.log lands here")
 	log.Printf("  blob:           /v1/blob/{instance} — public objects at /blob/{instance}/{name}/{id}")
-	log.Printf("  containers:     /v1/container/{instance} — jobs run on your local Docker daemon")
+	log.Printf("  containers:     /v1/container/{instance} — jobs and services run on your local Docker daemon")
+	log.Printf("                  a service answers at /run/{instance}--{service}/ (the default one at /run/{instance}/)")
 	log.Printf("  mailbox:        /v1/mailbox/{instance} — addresses <instance>[.<name>]@%s; nothing sent leaves the emulator", s.mail.Domain())
 	log.Printf("  tasks:          /v1/tasks/{instance} — queues deliver to functions, channels and webhooks; each attempt is logged here")
 	if s.smtp != nil {

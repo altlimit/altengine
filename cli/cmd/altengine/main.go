@@ -15,9 +15,11 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/altlimit/altengine/cli/internal/deploy"
@@ -224,6 +226,7 @@ func devCmd(args []string) {
 		fmt.Fprintln(os.Stderr, "startup error:", err)
 		os.Exit(1)
 	}
+	stopOnSignal(srv)
 	if *deployRef != "" {
 		req, err := df.request(*deployRef)
 		if err != nil {
@@ -240,6 +243,29 @@ func devCmd(args []string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// stopOnSignal closes the server before the process exits on Ctrl-C or a `docker stop`.
+//
+// It exists for container services: each is a container started detached, so without this the
+// emulator would exit and leave them running, holding their ports with nothing to stop them. The
+// exit status stays the conventional one for the signal. A second signal is not caught, so a
+// shutdown that hangs on a slow Docker daemon can still be interrupted.
+func stopOnSignal(srv *server.Server) {
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		sig := <-sigs
+		signal.Stop(sigs)
+		if err := srv.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, "shutdown: a container service could not be removed and may still be running:", err)
+		}
+		code := 130
+		if sig == syscall.SIGTERM {
+			code = 143
+		}
+		os.Exit(code)
+	}()
 }
 
 // confirmed asks before something destructive. --yes answers for the caller; without it, a

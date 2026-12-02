@@ -138,6 +138,7 @@ export { BlobClient, blobFromJobEnv, MAX_SINGLE_PUT_BYTES } from "./blob/client.
 export * from "./blob/types.js";
 
 export { ContainerClient } from "./container/client.js";
+export { ContainerServices } from "./container/services.js";
 export * from "./container/types.js";
 
 export { MailboxClient, attachmentBase64, MAX_WAIT_SECONDS } from "./mailbox/client.js";

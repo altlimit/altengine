@@ -57,6 +57,22 @@ func ValidateConfig(cfg map[string]any) error {
 	if s := optString(cfg["onComplete"]); s != "" && !onCompleteRe.MatchString(s) {
 		return common.BadRequest("onComplete must be '<functions-instance>/<function>'")
 	}
+	if s := optString(cfg["onServiceChange"]); s != "" && !onCompleteRe.MatchString(s) {
+		return common.BadRequest("onServiceChange must be '<functions-instance>/<function>'")
+	}
+	if n, ok := common.Number(cfg["maxServices"]); ok {
+		if i, whole := common.Int(n); !whole || i < 0 || i > MaxServicesCeiling {
+			return common.BadRequest(fmt.Sprintf("maxServices must be between 0 and %d", MaxServicesCeiling))
+		}
+	}
+	if n, ok := common.Number(cfg["maxServicesMonthlyUsd"]); ok && (!(n >= 0) || n > MaxServicesMonthlyUSDCeiling) {
+		return common.BadRequest(fmt.Sprintf("maxServicesMonthlyUsd must be between 0 and %d", MaxServicesMonthlyUSDCeiling))
+	}
+	if v, present := cfg["allowDockerfiles"]; present && v != nil {
+		if _, ok := v.(bool); !ok {
+			return common.BadRequest("allowDockerfiles must be true or false")
+		}
+	}
 	if s := optString(cfg["blobStore"]); s != "" && (len(s) > maxBlobStoreName || strings.ContainsAny(s, " \t\r\n/?#")) {
 		return common.BadRequest(fmt.Sprintf("blobStore must be a blob instance name (at most %d characters, no spaces or slashes)", maxBlobStoreName))
 	}

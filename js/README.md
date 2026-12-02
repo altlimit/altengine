@@ -294,6 +294,39 @@ the pages for you.
 
 Organization API key only, like automation.
 
+### Services
+
+An image run as an HTTP endpoint at its own address, instead of as a job.
+
+```ts
+const services = ae.container("shop").services;
+
+await services.setSecrets({ set: { DATABASE_URL: "postgres://…" } });
+await services.deploy("api", {
+  image: "ghcr.io/me/api:3",
+  port: 8080,
+  health: { path: "/healthz" },
+  secrets: ["DATABASE_URL"],
+});
+
+await services.start("api");
+const api = await services.waitUntilRunning("api", { timeoutMs: 600_000 });
+console.log(api.url);
+
+const { lines } = await services.logs("api");
+await services.stop("api");
+await services.remove("api");
+```
+
+`deploy` only records the definition: nothing is built, started or billed until
+the service's first request or a `start`. Give `build: { dockerfile: "<text>" }`
+instead of `image` to have it built; `buildLog` reads the build's output. A build
+must be stateless: an image nothing has run for 30 days is deleted and built
+again from the same text.
+
+`deploy`, `remove`, `rotateKey` and `setSecrets` take full access; `start` and
+`stop` take write. `secrets()` returns names, never values.
+
 ## Mailbox
 
 Email addresses an app or agent owns. Any name works: `<slug>.<anything>@<domain>`
