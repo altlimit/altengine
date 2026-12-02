@@ -27,6 +27,9 @@
 //
 //   - Nothing sleeps. `sleep` is validated and echoed, but a local service stays up once
 //     started, so `asleep` never occurs and there is no wake-up delay to observe.
+//   - Nothing scales. `scale` is validated and echoed, and the monthly ceiling counts its `max`
+//     copies as hosted does, but a service is ONE container whatever `max` is: no second copy
+//     is started when it is busy. `copies` is 1 while its container exists.
 //   - Nothing is billed and nothing expires: `cost_usd` is always 0, and an idle service is
 //     kept until it is removed. `monthly_max_usd` and the monthly ceiling are computed, because
 //     a deploy refused hosted for its cost must be refused here.
@@ -75,16 +78,19 @@ type ServiceIdent struct {
 
 // ServiceView is a service as every surface reads it.
 type ServiceView struct {
-	ID        string
-	Name      string
-	Status    string
-	Error     string
-	Default   bool
-	Spec      ServiceSpec
-	Desired   string // "on" | "stopped"
-	LastRanAt *int64
-	CreatedAt int64
-	UpdatedAt int64
+	ID      string
+	Name    string
+	Status  string
+	Error   string
+	Default bool
+	Spec    ServiceSpec
+	Desired string // "on" | "stopped"
+	// Copies is 1 while the service's one container exists; CopiesRunning is 1 while it runs.
+	Copies        int
+	CopiesRunning int
+	LastRanAt     *int64
+	CreatedAt     int64
+	UpdatedAt     int64
 }
 
 // ServiceEvent is a change of status worth telling the owner about.
@@ -146,6 +152,12 @@ func (v *service) view() ServiceView {
 	out := ServiceView{
 		ID: v.id, Name: v.name, Status: v.status, Error: v.errMsg, Default: v.isDefault,
 		Spec: v.spec, Desired: v.desired, CreatedAt: v.createdAt, UpdatedAt: v.updatedAt,
+	}
+	if v.container != "" {
+		out.Copies = 1
+		if v.status == "running" {
+			out.CopiesRunning = 1
+		}
 	}
 	if v.lastRanAt != 0 {
 		t := v.lastRanAt
@@ -334,11 +346,12 @@ func (s *Services) Deploy(inst ServiceIdent, cfg Config, rawName string, raw any
 		}
 		return ServiceView{}, false, quota(fmt.Sprintf("this instance may hold %d service%s (maxServices)", cfg.MaxServices, plural))
 	}
-	// Admission by what every service would cost hosted if it ran all month.
-	monthly := ServiceMonthlyUSD(spec.Size)
+	// Admission by what every service would cost hosted if every copy of it ran all month —
+	// `scale.max` copies, although one container runs here.
+	monthly := ServiceCeilingUSD(spec.Size, spec.Scale.Max)
 	for _, v := range is.services {
 		if v != existing {
-			monthly += ServiceMonthlyUSD(v.spec.Size)
+			monthly += ServiceCeilingUSD(v.spec.Size, v.spec.Scale.Max)
 		}
 	}
 	if !(monthly <= cfg.MaxServicesMonthlyUSD+1e-9) {

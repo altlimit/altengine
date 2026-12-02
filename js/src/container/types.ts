@@ -69,6 +69,16 @@ export interface ContainerSizes {
 
 export type ServiceStatus = "idle" | "building" | "starting" | "running" | "asleep" | "stopped" | "failed";
 
+/** How many copies of a service there may be, and how many are kept running. */
+export interface ServiceScale {
+  /** Copies kept running whatever the traffic: 0 for a service that sleeps (`sleep: "idle"`),
+   *  at least 1 for one that never does. */
+  min: number;
+  /** Copies the service may have, 1 to 10. Another copy is started when the running ones are
+   *  busy, and idle ones are stopped down to `min`. */
+  max: number;
+}
+
 /** What `services.deploy` sends: the whole definition, every time. */
 export interface ServiceDefinition {
   /** A public image on the instance's allowed-images list. Exactly one of `image` and `build`. */
@@ -104,6 +114,10 @@ export interface ServiceDefinition {
   blob?: "read" | "write";
   /** Make it the service the instance's own address serves. */
   default?: boolean;
+  /** Copies. Default one copy, kept running only with `sleep: "never"`. Each running copy is
+   *  billed, and the instance's monthly ceiling counts `max` copies. Locally the emulator runs one
+   *  container whatever `max` is. */
+  scale?: Partial<ServiceScale>;
 }
 
 export interface Service {
@@ -120,6 +134,11 @@ export interface Service {
   size: string;
   port: number;
   sleep: "idle" | "never";
+  scale: ServiceScale;
+  /** Copies that existed when the platform last looked, a few minutes ago at most. */
+  copies: number;
+  /** Of those, how many were running then. */
+  copies_running: number;
   cmd: string[] | null;
   env: Record<string, string>;
   /** Names only. */
@@ -128,7 +147,7 @@ export interface Service {
   blob: "read" | "write" | null;
   /** Machine time billed so far this UTC month. */
   cost_usd: number;
-  /** What it would cost if its machine ran all month. */
+  /** What it would cost if every copy it may have ran all month. */
   monthly_max_usd: number;
   last_ran_at: number | null;
   created_at: number;

@@ -7,6 +7,10 @@
 // the function binding all end here, so a definition refused hosted is refused locally by the
 // same sentence.
 //
+// `scale` is validated exactly as hosted, and admission counts `max` copies as hosted does, but
+// locally a service is ONE container whatever `max` says: nothing here starts a second copy when
+// the first is busy, or stops one that is idle.
+//
 // TWO THINGS ARE DELIBERATELY NOT PORTED:
 //
 //   - The Dockerfile check (dockerfile.ts). Hosted it stands between one tenant's build and
@@ -39,9 +43,11 @@ const (
 
 	MaxDockerfileBytes = 64 * 1024
 	DefaultServicePort = 8080
-	maxSecretRefs      = 32
-	MaxSecrets         = 32
-	MaxSecretBytes     = 4096
+	// MaxScale is the most copies one service may have.
+	MaxScale       = 10
+	maxSecretRefs  = 32
+	MaxSecrets     = 32
+	MaxSecretBytes = 4096
 
 	// Rates, matching the hosted pricing rows, for the same reason the job rates are here: the
 	// monthly ceiling is an ADMISSION check, made when a service is deployed. Nothing is billed
@@ -54,6 +60,22 @@ const (
 // ServiceMonthlyUSD is what one service of this size costs hosted if its machine runs all month.
 func ServiceMonthlyUSD(size string) float64 {
 	return float64(secondsPerMonth) * float64(Sizes[size].Factor) / 1000 * PricePer1000ServiceSeconds
+}
+
+// ServiceCeilingUSD is what a service costs hosted if every copy it may have (its scale.max) runs
+// all month: what admission counts.
+func ServiceCeilingUSD(size string, copies int) float64 {
+	if copies < 1 {
+		copies = 1
+	}
+	return float64(copies) * ServiceMonthlyUSD(size)
+}
+
+// ServiceScale is how many copies a service may have (Max) and how many are kept running
+// whatever the traffic (Min). Locally one container runs whatever Max is.
+type ServiceScale struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
 }
 
 // ServiceBuild is a service built from a Dockerfile.
@@ -78,6 +100,9 @@ type ServiceSpec struct {
 	Sleep  string `json:"sleep"`
 	Public bool   `json:"public"`
 	Blob   string `json:"blob,omitempty"`
+	// Scale is validated, echoed and priced as hosted. Locally one container runs whatever
+	// Max is.
+	Scale ServiceScale `json:"scale"`
 }
 
 var (
@@ -190,6 +215,61 @@ func sortedAnyKeys(m map[string]any) []string {
 var knownServiceFields = map[string]bool{
 	"image": true, "build": true, "cmd": true, "port": true, "size": true, "env": true, "secrets": true,
 	"health": true, "sleep": true, "public": true, "blob": true, "default": true, "rebuild": true,
+	"scale": true,
+}
+
+// parseScale is `scale`, checked against `sleep`, in the hosted words (serviceDef.ts): a service
+// that sleeps keeps no copy running, one that never sleeps keeps at least one.
+func parseScale(v any, sleep string) (ServiceScale, error) {
+	floor := 0
+	if sleep == "never" {
+		floor = 1
+	}
+	if v == nil {
+		return ServiceScale{Min: floor, Max: 1}, nil
+	}
+	o, err := asObject(v, "scale")
+	if err != nil {
+		return ServiceScale{}, err
+	}
+	for _, k := range sortedAnyKeys(o) {
+		if k != "min" && k != "max" {
+			return ServiceScale{}, common.BadRequest(fmt.Sprintf("unknown field 'scale.%s'", trunc(k, 40)))
+		}
+	}
+	whole := func(x any, lo, hi int) (int, bool) {
+		n, ok := x.(float64)
+		if !ok || n != math.Trunc(n) || n < float64(lo) || n > float64(hi) {
+			return 0, false
+		}
+		return int(n), true
+	}
+	max := 1
+	if x := o["max"]; x != nil {
+		n, ok := whole(x, 1, MaxScale)
+		if !ok {
+			return ServiceScale{}, common.BadRequest(fmt.Sprintf("scale.max must be a whole number from 1 to %d", MaxScale))
+		}
+		max = n
+	}
+	min := floor
+	if x := o["min"]; x != nil {
+		n, ok := whole(x, 0, MaxScale)
+		if !ok {
+			return ServiceScale{}, common.BadRequest(fmt.Sprintf("scale.min must be a whole number from 0 to %d", MaxScale))
+		}
+		min = n
+	}
+	if min > max {
+		return ServiceScale{}, common.BadRequest(fmt.Sprintf("scale.min (%d) cannot be more than scale.max (%d)", min, max))
+	}
+	if sleep == "idle" && min != 0 {
+		return ServiceScale{}, common.BadRequest("scale.min must be 0 for a service that sleeps when idle — set sleep to 'never' to keep copies running")
+	}
+	if sleep == "never" && min < 1 {
+		return ServiceScale{}, common.BadRequest("scale.min must be at least 1 for a service that never sleeps — set sleep to 'idle' to let every copy stop")
+	}
+	return ServiceScale{Min: min, Max: max}, nil
 }
 
 // serviceCmd is the job launcher's cmd check, applied to an untyped value.
@@ -446,6 +526,12 @@ func ParseServiceSpec(raw any, cfg Config, current *ServiceSpec) (ServiceSpec, e
 			return bad("default must be true or false")
 		}
 	}
+	// After `sleep`: what scale may be depends on it.
+	scale, err := parseScale(o["scale"], spec.Sleep)
+	if err != nil {
+		return ServiceSpec{}, err
+	}
+	spec.Scale = scale
 	return spec, nil
 }
 
@@ -458,8 +544,10 @@ func sameSpec(a, b ServiceSpec) bool {
 }
 
 // sameMachine reports whether a container has to be replaced to go from a to b. `public` does
-// not: it is decided at the forwarder, so flipping it must not restart a running service.
+// not: it is decided at the forwarder, so flipping it must not restart a running service. Nor
+// does `scale`: locally there is one container whatever it says.
 func sameMachine(a, b ServiceSpec) bool {
 	a.Public, b.Public = true, true
+	a.Scale, b.Scale = ServiceScale{}, ServiceScale{}
 	return sameSpec(a, b)
 }

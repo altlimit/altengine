@@ -602,10 +602,11 @@ something answers `503 UNAVAILABLE`. Org API keys only. An instance runs nothing
 | `GET /secrets` · `PUT /secrets` | secret names / `{set: {NAME: value}, unset: [NAME]}` (`full`); values are never returned |
 
 A definition is `{image | build: {dockerfile}, port?, size?, cmd?, env?, secrets?, health?: {path},
-sleep?, public?, blob?, default?, rebuild?}` with the hosted rules: an unknown field is refused,
-`image` must be in `allowedImages`, `build` needs `allowDockerfiles`, and the instance's
-`maxServices` (default 1) and `maxServicesMonthlyUsd` (default 35, checked against what the
-services would cost hosted) bound how many it holds.
+sleep?, public?, blob?, default?, rebuild?, scale?: {min?, max?}}` with the hosted rules: an
+unknown field is refused, `image` must be in `allowedImages`, `build` needs `allowDockerfiles`,
+`scale.max` is 1–10 and `scale.min` is 0 with `sleep: "idle"` and at least 1 with `"never"`, and
+the instance's `maxServices` (default 1) and `maxServicesMonthlyUsd` (default 35, checked against
+what `scale.max` copies of each service would cost hosted) bound how many it holds.
 
 Deploying builds and starts nothing: a service is `idle` until its first request, a `start`, or
 a function's first `env.container.request`. Then it is `building` (a Dockerfile only), `starting`
@@ -711,6 +712,9 @@ in these ways:
 - **Nothing sleeps.** `sleep` is checked and returned, but a local service stays up once
   started, so `asleep` never occurs. Nothing is billed (`cost_usd` is always 0) and an idle
   service never expires.
+- **Nothing scales.** `scale` is checked, returned and priced as hosted, but a service runs ONE
+  container whatever `scale.max` is: no second copy starts when it is busy. `copies` is 1 while
+  that container exists. Changing only `scale` does not restart it.
 - **Definitions and secrets are kept in memory**, as jobs are: restarting the emulator forgets
   them, and its exit removes every service's container. Containers a killed emulator left behind
   are removed the next time it starts a service on the same address; by hand,

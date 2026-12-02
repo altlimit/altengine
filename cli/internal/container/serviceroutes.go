@@ -30,15 +30,19 @@ type PublicService struct {
 	Default bool    `json:"default"`
 	Public  bool    `json:"public"`
 	// Image is the image reference, or "dockerfile" for a service built from one.
-	Image      string            `json:"image"`
-	Size       string            `json:"size"`
-	Port       int               `json:"port"`
-	Sleep      string            `json:"sleep"`
-	Cmd        []string          `json:"cmd"`
-	Env        map[string]string `json:"env"`
-	Secrets    []string          `json:"secrets"`
-	HealthPath *string           `json:"health_path"`
-	Blob       *string           `json:"blob"`
+	Image string       `json:"image"`
+	Size  string       `json:"size"`
+	Port  int          `json:"port"`
+	Sleep string       `json:"sleep"`
+	Scale ServiceScale `json:"scale"`
+	// Copies is 1 while the service's one local container exists, whatever scale.max says.
+	Copies        int               `json:"copies"`
+	CopiesRunning int               `json:"copies_running"`
+	Cmd           []string          `json:"cmd"`
+	Env           map[string]string `json:"env"`
+	Secrets       []string          `json:"secrets"`
+	HealthPath    *string           `json:"health_path"`
+	Blob          *string           `json:"blob"`
 	// CostUSD is always 0 here: nothing is billed locally.
 	CostUSD       float64 `json:"cost_usd"`
 	MonthlyMaxUSD float64 `json:"monthly_max_usd"`
@@ -76,7 +80,8 @@ func (h *Handler) publicService(r *http.Request, inst *control.Instance, v Servi
 		Name: v.Name, Status: v.Status, Error: strOrNil(v.Error), Default: v.Default, Public: v.Spec.Public,
 		Image: v.Spec.Image, Size: v.Spec.Size, Port: v.Spec.Port, Sleep: v.Spec.Sleep, Cmd: v.Spec.Cmd,
 		Env: v.Spec.Env, Secrets: v.Spec.Secrets, HealthPath: strOrNil(v.Spec.HealthPath), Blob: strOrNil(v.Spec.Blob),
-		MonthlyMaxUSD: ServiceMonthlyUSD(v.Spec.Size), LastRanAt: v.LastRanAt, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
+		Scale: v.Spec.Scale, Copies: v.Copies, CopiesRunning: v.CopiesRunning,
+		MonthlyMaxUSD: ServiceCeilingUSD(v.Spec.Size, v.Spec.Scale.Max), LastRanAt: v.LastRanAt, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 	if v.Spec.Public {
 		u := serviceURL(h.hostFor(r), inst.Name, v.Name)

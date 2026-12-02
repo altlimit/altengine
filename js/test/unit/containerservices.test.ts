@@ -23,6 +23,9 @@ const service = (over: Partial<Service> = {}): Service => ({
   size: "small",
   port: 8080,
   sleep: "idle",
+  scale: { min: 0, max: 1 },
+  copies: 0,
+  copies_running: 0,
   cmd: null,
   env: {},
   secrets: [],
@@ -66,6 +69,19 @@ describe("deploying a service", () => {
     const r = recorder(() => json(200, { service: service({ image: "dockerfile" }), created: false }));
     await r.services.deploy("api", { build: { dockerfile: "FROM node:22\n", context: "src/" }, rebuild: true });
     expect(r.calls[0]!.body).toEqual({ build: { dockerfile: "FROM node:22\n", context: "src/" }, rebuild: true });
+  });
+
+  it("sends scale as part of the definition, and reads it back with the copies", async () => {
+    const r = recorder(() =>
+      json(201, { service: service({ sleep: "never", scale: { min: 2, max: 4 }, copies: 4, copies_running: 2, monthly_max_usd: 42.05 }), created: true })
+    );
+    const out = await r.services.deploy("api", { image: "nginx:1", sleep: "never", scale: { min: 2, max: 4 } });
+    expect(r.calls[0]!.body).toEqual({ image: "nginx:1", sleep: "never", scale: { min: 2, max: 4 } });
+    expect(out.service.scale).toEqual({ min: 2, max: 4 });
+    expect([out.service.copies, out.service.copies_running]).toEqual([4, 2]);
+    // Either bound alone is a definition the type accepts: the other is the platform's default.
+    await r.services.deploy("api", { image: "nginx:1", scale: { max: 3 } });
+    expect(r.calls[1]!.body).toEqual({ image: "nginx:1", scale: { max: 3 } });
   });
 
   it("surfaces a refusal with its code", async () => {

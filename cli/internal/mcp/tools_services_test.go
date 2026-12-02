@@ -97,6 +97,16 @@ func TestContainerServiceToolsRoundTrip(t *testing.T) {
 		t.Fatalf("a repeated deploy must not be a create: %v", again)
 	}
 
+	// scale_min and scale_max are the definition's scale, as hosted.
+	scaled := runTool(t, h, "container_service_deploy", map[string]any{
+		"instance": "api", "name": "web", "image": "nginx:alpine", "port": 3000,
+		"health_path": "/healthz", "env": map[string]any{"MODE": "dev"}, "secrets": []any{"API_KEY"}, "sleep": "never",
+		"scale_min": 1, "scale_max": 2,
+	})
+	if got := fmt.Sprint(scaled["service"].(map[string]any)["scale"]); got != "map[max:2 min:1]" {
+		t.Fatalf("scale_min and scale_max: %s", got)
+	}
+
 	list := runTool(t, h, "container_service_list", map[string]any{"instance": "api"})
 	if services, _ := list["services"].([]any); len(services) != 1 || fmt.Sprint(list["secrets"]) != "[API_KEY]" || list["instance"] != "api" {
 		t.Fatalf("container_service_list: %v", list)
@@ -173,6 +183,8 @@ func TestContainerServiceToolsRefuseWhatTheAPIRefuses(t *testing.T) {
 	refuses("context without a dockerfile", map[string]any{"image": "nginx:alpine", "context": "src/"}, "context applies to a service built from a dockerfile")
 	refuses("bad name", map[string]any{"image": "nginx:alpine", "name": "Not_A_Name"}, "a service name is")
 	refuses("bad port", map[string]any{"image": "nginx:alpine", "port": 0}, "port must be an integer")
+	refuses("scale_min while sleeping", map[string]any{"image": "nginx:alpine", "scale_min": 1}, "scale.min must be 0 for a service that sleeps when idle")
+	refuses("scale_max too many", map[string]any{"image": "nginx:alpine", "scale_max": 11}, "scale.max must be a whole number from 1 to 10")
 	// An argument the tool does not take is refused before anything runs.
 	refuses("unknown argument", map[string]any{"image": "nginx:alpine", "healthPath": "/x"}, "unknown argument")
 

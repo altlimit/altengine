@@ -271,6 +271,17 @@ func TestServiceDefinitionRefusals(t *testing.T) {
 		{"public", map[string]any{"image": "nginx:alpine", "public": "no"}, 400, "INVALID_ARGUMENT", "public must be true or false"},
 		{"blob without a store", map[string]any{"image": "nginx:alpine", "blob": "read"}, 400, "INVALID_ARGUMENT", "blob needs the instance's blobStore to be set"},
 		{"default", map[string]any{"image": "nginx:alpine", "default": "yes"}, 400, "INVALID_ARGUMENT", "default must be true or false"},
+		{"scale not an object", map[string]any{"image": "nginx:alpine", "scale": 3}, 400, "INVALID_ARGUMENT", "scale must be an object"},
+		{"unknown scale field", map[string]any{"image": "nginx:alpine", "scale": map[string]any{"max": 2, "target": 1}}, 400, "INVALID_ARGUMENT", "unknown field 'scale.target'"},
+		{"scale max too many", map[string]any{"image": "nginx:alpine", "scale": map[string]any{"max": 11}}, 400, "INVALID_ARGUMENT", "scale.max must be a whole number from 1 to 10"},
+		{"scale max zero", map[string]any{"image": "nginx:alpine", "scale": map[string]any{"max": 0}}, 400, "INVALID_ARGUMENT", "scale.max must be a whole number from 1 to 10"},
+		{"scale max not whole", map[string]any{"image": "nginx:alpine", "scale": map[string]any{"max": 2.5}}, 400, "INVALID_ARGUMENT", "scale.max must be a whole number from 1 to 10"},
+		{"scale min negative", map[string]any{"image": "nginx:alpine", "sleep": "never", "scale": map[string]any{"min": -1, "max": 2}}, 400, "INVALID_ARGUMENT", "scale.min must be a whole number from 0 to 10"},
+		{"scale min over max", map[string]any{"image": "nginx:alpine", "sleep": "never", "scale": map[string]any{"min": 3, "max": 2}}, 400, "INVALID_ARGUMENT", "scale.min (3) cannot be more than scale.max (2)"},
+		{"scale min while sleeping", map[string]any{"image": "nginx:alpine", "scale": map[string]any{"min": 1, "max": 3}}, 400, "INVALID_ARGUMENT",
+			"scale.min must be 0 for a service that sleeps when idle — set sleep to 'never' to keep copies running"},
+		{"scale min zero never sleeping", map[string]any{"image": "nginx:alpine", "sleep": "never", "scale": map[string]any{"min": 0, "max": 3}}, 400, "INVALID_ARGUMENT",
+			"scale.min must be at least 1 for a service that never sleeps — set sleep to 'idle' to let every copy stop"},
 	}
 	for _, c := range cases {
 		t.Run(c.why, func(t *testing.T) {
@@ -363,6 +374,43 @@ func TestMaxServicesAndTheMonthlyCeiling(t *testing.T) {
 
 	s2.config(map[string]any{"maxServices": 0})
 	refused(t, s2.do("PUT", "/v1/container/api/services/z", healthy), 403, "QUOTA_EXCEEDED", "may hold 0 services")
+}
+
+func TestScaleIsValidatedPricedAndRunsOneContainer(t *testing.T) {
+	s := newServiceStack(t, nil)
+	s.config(map[string]any{"maxServicesMonthlyUsd": 100})
+	// The defaults: one copy, kept running only by a service that never sleeps.
+	if got := fmt.Sprint(s.deploy("idle", healthy)["scale"]); got != "map[max:1 min:0]" {
+		t.Errorf("default scale of a sleeper: %s", got)
+	}
+	never := s.deploy("always", with(healthy, map[string]any{"sleep": "never"}))
+	if got := fmt.Sprint(never["scale"]); got != "map[max:1 min:1]" {
+		t.Errorf("default scale of an always-on service: %s", got)
+	}
+	// Priced at every copy it may have, as hosted.
+	three := s.deploy("idle", with(healthy, map[string]any{"scale": map[string]any{"max": 3}}))
+	if got := fmt.Sprint(three["scale"]); got != "map[max:3 min:0]" {
+		t.Errorf("scale: %s", got)
+	}
+	if got := three["monthly_max_usd"].(float64); got < 31.5 || got > 31.55 {
+		t.Errorf("three smalls are $31.54 a month hosted, got %v", got)
+	}
+
+	// Admission counts max copies: three smalls fit under $35, four do not.
+	s2 := newServiceStack(t, nil)
+	s2.deploy("web", with(healthy, map[string]any{"scale": map[string]any{"max": 3}}))
+	refused(t, s2.do("PUT", "/v1/container/api/services/web", with(healthy, map[string]any{"scale": map[string]any{"max": 4}})), 403, "QUOTA_EXCEEDED", "$42.05 a month")
+
+	// Started, it is one container whatever max says, and more copies do not replace it.
+	s2.start("web")
+	s2.waitStatus("web", "running")
+	if got := s2.get("web"); got["copies"] != float64(1) || got["copies_running"] != float64(1) {
+		t.Fatalf("one container runs locally: %v copies, %v running", got["copies"], got["copies_running"])
+	}
+	s2.deploy("web", with(healthy, map[string]any{"scale": map[string]any{"max": 2}}))
+	if n := len(s2.runner.Starts()); n != 1 {
+		t.Fatalf("a new scale alone must not replace the container: %d starts", n)
+	}
 }
 
 func TestTheFirstServiceIsTheDefault(t *testing.T) {

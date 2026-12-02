@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+
+	"github.com/altlimit/altengine/cli/internal/container"
 )
 
 var containerServiceArg = map[string]any{"type": "string", "description": "Service name: 1-20 lowercase letters, digits or hyphens, starting with a letter."}
@@ -70,6 +72,8 @@ func init() {
 				"public":      map[string]any{"type": "boolean", "description": "Default true. False gives it no address: it is reachable only from a function, through env.container.request."},
 				"blob":        map[string]any{"type": "string", "enum": []string{"read", "write"}, "description": "Give the service a token for the instance's blob store (its blobStore setting)."},
 				"default":     map[string]any{"type": "boolean", "description": "Make this the service the instance's own address serves. The first service deployed is the default."},
+				"scale_min":   map[string]any{"type": "number", "description": "Copies kept running whatever the traffic. Must be 0 with sleep 'idle' (the default) and at least 1 with sleep 'never', which is also its default."},
+				"scale_max":   map[string]any{"type": "number", "description": fmt.Sprintf("Copies the service may have, 1 to %d (default 1). Hosted, another copy is started when the running ones are busy and idle ones are stopped down to scale_min; the monthly ceiling counts every copy. Locally ONE container runs whatever this is.", container.MaxScale)},
 			},
 			annotations: map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true},
 			run: func(h *Handler, r *http.Request, args map[string]any) (any, error) {
@@ -91,6 +95,16 @@ func init() {
 				}
 				if hp, ok := args["health_path"]; ok {
 					def["health"] = map[string]any{"path": hp}
+				}
+				scale := map[string]any{}
+				if v, ok := args["scale_min"]; ok {
+					scale["min"] = v
+				}
+				if v, ok := args["scale_max"]; ok {
+					scale["max"] = v
+				}
+				if len(scale) > 0 {
+					def["scale"] = scale
 				}
 				instance, p, err := h.servicePath(args, "")
 				if err != nil {
