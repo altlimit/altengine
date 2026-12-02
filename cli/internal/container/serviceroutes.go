@@ -36,13 +36,16 @@ type PublicService struct {
 	Sleep string       `json:"sleep"`
 	Scale ServiceScale `json:"scale"`
 	// Copies is 1 while the service's one local container exists, whatever scale.max says.
-	Copies        int               `json:"copies"`
-	CopiesRunning int               `json:"copies_running"`
-	Cmd           []string          `json:"cmd"`
-	Env           map[string]string `json:"env"`
-	Secrets       []string          `json:"secrets"`
-	HealthPath    *string           `json:"health_path"`
-	Blob          *string           `json:"blob"`
+	Copies        int `json:"copies"`
+	CopiesRunning int `json:"copies_running"`
+	// Rollout is always null locally: a changed definition replaces the one container at once.
+	// Hosted, it reports a new version rolling out copy by copy.
+	Rollout    *ServiceRollout   `json:"rollout"`
+	Cmd        []string          `json:"cmd"`
+	Env        map[string]string `json:"env"`
+	Secrets    []string          `json:"secrets"`
+	HealthPath *string           `json:"health_path"`
+	Blob       *string           `json:"blob"`
 	// CostUSD is always 0 here: nothing is billed locally.
 	CostUSD       float64 `json:"cost_usd"`
 	MonthlyMaxUSD float64 `json:"monthly_max_usd"`
@@ -73,6 +76,13 @@ func (h *Handler) hostFor(r *http.Request) string {
 		return h.host
 	}
 	return "localhost"
+}
+
+// ServiceRollout is a new version rolling out one copy at a time, as the hosted service reports it.
+type ServiceRollout struct {
+	Replaced int  `json:"replaced"`
+	Total    int  `json:"total"`
+	Failed   bool `json:"failed"`
 }
 
 func (h *Handler) publicService(r *http.Request, inst *control.Instance, v ServiceView) PublicService {

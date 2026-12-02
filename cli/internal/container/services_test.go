@@ -407,6 +407,9 @@ func TestScaleIsValidatedPricedAndRunsOneContainer(t *testing.T) {
 	if got := s2.get("web"); got["copies"] != float64(1) || got["copies_running"] != float64(1) {
 		t.Fatalf("one container runs locally: %v copies, %v running", got["copies"], got["copies_running"])
 	}
+	if r, ok := s2.get("web")["rollout"]; !ok || r != nil {
+		t.Fatalf("rollout is reported, and null locally: %v (present %v)", r, ok)
+	}
 	s2.deploy("web", with(healthy, map[string]any{"scale": map[string]any{"max": 2}}))
 	if n := len(s2.runner.Starts()); n != 1 {
 		t.Fatalf("a new scale alone must not replace the container: %d starts", n)

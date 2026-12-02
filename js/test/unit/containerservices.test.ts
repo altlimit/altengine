@@ -26,6 +26,7 @@ const service = (over: Partial<Service> = {}): Service => ({
   scale: { min: 0, max: 1 },
   copies: 0,
   copies_running: 0,
+  rollout: null,
   cmd: null,
   env: {},
   secrets: [],

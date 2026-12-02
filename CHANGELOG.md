@@ -7,6 +7,11 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
 
 ### SDKs
 
+- JS: a container `Service` has `rollout` (`{ replaced, total, failed }` while a new version
+  replaces its copies one at a time, else `null`), and a service log line has `instance`, the
+  copy that printed it. The emulator reports `rollout: null`: it replaces its one container at
+  once.
+
 - JS, Python and PHP skip automatic retries for datastore puts that contain a server-generated key.
 - PHP requires Guzzle 7.15.2 or later in the 7.x series.
 

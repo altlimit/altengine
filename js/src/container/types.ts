@@ -47,6 +47,8 @@ export interface JobLogLine {
   /** The stream the line came from. */
   level?: string;
   message: string;
+  /** On a service's log, which reads every copy at once: the copy that printed it. */
+  instance?: string;
 }
 
 export interface JobLogPage {
@@ -135,10 +137,14 @@ export interface Service {
   port: number;
   sleep: "idle" | "never";
   scale: ServiceScale;
-  /** Copies that existed when the platform last looked, a few minutes ago at most. */
+  /** Copies it has: as they are now when one service is read, as the platform last saw them (a
+   *  few minutes ago at most) in a list. */
   copies: number;
-  /** Of those, how many were running then. */
+  /** Of those, how many are running. */
   copies_running: number;
+  /** A new version being rolled out one copy at a time, or `null`. `failed`: it did not come up,
+   *  and the previous version is still serving (`error` says why). */
+  rollout: { replaced: number; total: number; failed: boolean } | null;
   cmd: string[] | null;
   env: Record<string, string>;
   /** Names only. */
