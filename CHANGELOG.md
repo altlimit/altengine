@@ -5,6 +5,14 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
 
 ## Unreleased
 
+### CLI
+
+- The emulator holds functions to the hosted limits: a request and a response of at most 32 MB
+  each (`413` before the run; `500 RESPONSE_TOO_LARGE`), a request body without a
+  `Content-Length` of at most 1 MB (`411 LENGTH_REQUIRED`), 60 seconds to answer (`504
+  DEADLINE_EXCEEDED`, was 30 s and a `500`), and no WebSocket (`400 UNSUPPORTED`).
+- A binding call that fails throws an `Error` that carries `code` and `status`, as hosted.
+
 ### SDKs
 
 - JS: a container `Service` has `rollout` (`{ replaced, total, failed }` while a new version

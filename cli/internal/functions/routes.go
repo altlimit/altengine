@@ -401,7 +401,17 @@ func (h *Handler) invoke(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 
+	// A function answers a request: no WebSocket, as hosted. Live updates are what channels are for.
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		return common.NewError(http.StatusBadRequest,
+			"functions do not take WebSocket connections: use a channel for live updates", "UNSUPPORTED")
+	}
+
 	body, err := readBody(r)
+	if errors.Is(err, ErrLengthRequired) {
+		return common.NewError(http.StatusLengthRequired,
+			"a request body over 1 MB must declare its Content-Length (up to 32 MB): upload large files to blob storage", "LENGTH_REQUIRED")
+	}
 	if errors.Is(err, ErrBodyTooLarge) {
 		// Said out loud, because the alternative was a truncated body and a confusing
 		// parse error from inside the function.
@@ -441,14 +451,22 @@ func (h *Handler) invoke(w http.ResponseWriter, r *http.Request) error {
 			log.Printf("[%s/%s] %s: %s", in.Name, fnName, level, msg)
 		},
 	})
+	if err == nil && len(out) > maxResponseBytes {
+		err = errResponseTooLarge
+	}
 	if err != nil {
 		log.Printf("[%s/%s] failed: %v", in.Name, fnName, err)
 		if allow := allowOrigin(cfg.CORSOrigins, origin); allow != "" {
 			writeCORS(w, allow, "")
 		}
-		common.WriteJSON(w, 500, map[string]any{"error": map[string]any{
-			"code": "FUNCTION_ERROR", "message": fmt.Sprintf("function '%s' failed: %v", fnName, err), "request_id": requestID,
-		}})
+		status, code, msg := 500, "FUNCTION_ERROR", fmt.Sprintf("function '%s' failed: %v", fnName, err)
+		switch {
+		case errors.Is(err, ErrDeadline):
+			status, code, msg = http.StatusGatewayTimeout, "DEADLINE_EXCEEDED", fmt.Sprintf("function '%s' did not answer within 60 seconds: run long work as a task", fnName)
+		case errors.Is(err, errResponseTooLarge):
+			code, msg = "RESPONSE_TOO_LARGE", fmt.Sprintf("function '%s' returned a body larger than %d MB: serve large files from blob storage with a signed URL", fnName, MaxResponseBytes>>20)
+		}
+		common.WriteJSON(w, status, map[string]any{"error": map[string]any{"code": code, "message": msg, "request_id": requestID}})
 		return nil
 	}
 
@@ -464,6 +482,11 @@ func (h *Handler) invoke(w http.ResponseWriter, r *http.Request) error {
 	_, _ = w.Write(out)
 	return nil
 }
+
+var errResponseTooLarge = errors.New("response body too large")
+
+// maxResponseBytes is MaxResponseBytes, as a variable a test can lower.
+var maxResponseBytes = MaxResponseBytes
 
 // allowOrigin mirrors the hosted rule: nothing when unconfigured, "*" when open, and an
 // exact match otherwise.

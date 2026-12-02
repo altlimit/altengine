@@ -29,6 +29,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -127,7 +128,13 @@ func (b *bindings) stub(vm *goja.Runtime, service string, grants map[string]stri
 		err := obj.Set(mName, func(fnCall goja.FunctionCall) goja.Value {
 			v, err := b.invoke(vm, service, mName, m, grants, fnCall.Arguments)
 			if err != nil {
-				panic(vm.NewGoError(err))
+				// As hosted: the thrown error carries the API's code and status as properties.
+				jsErr := vm.NewGoError(err)
+				if code, status, ok := codeOf(err); ok {
+					_ = jsErr.Set("code", code)
+					_ = jsErr.Set("status", status)
+				}
+				panic(jsErr)
 			}
 			// Every stub method is async hosted, so return a resolved promise and code
 			// that awaits works identically in both places.
@@ -214,7 +221,7 @@ func (b *bindings) invoke(vm *goja.Runtime, service, name string, m call, grants
 		}
 	}
 	if rec.Code >= 400 {
-		return nil, fmt.Errorf("env.%s.%s: %s", service, name, errMessage(decoded, rec.Code))
+		return nil, fmt.Errorf("env.%s.%s: %w", service, name, &codedErr{msg: errMessage(decoded, rec.Code), code: errCode(decoded), status: rec.Code})
 	}
 	if m.unwrap != "" {
 		if obj, ok := decoded.(map[string]any); ok {
@@ -264,12 +271,44 @@ func (b *bindings) do(method, path, contentType string, payload []byte, accept .
 		accepted = accepted || rec.Code == c
 	}
 	if rec.Code >= 400 && !accepted {
-		return nil, fmt.Errorf("%s", errMessage(decoded, rec.Code))
+		return nil, &codedErr{msg: errMessage(decoded, rec.Code), code: errCode(decoded), status: rec.Code}
 	}
 	if !isJSON {
 		return rec.Body.Bytes(), nil
 	}
 	return decoded, nil
+}
+
+// codedErr is a binding failure with the code and status the hosted stub gives a function.
+// Its text is what the function has always seen; the code and status ride along as properties.
+type codedErr struct {
+	msg, code string
+	status    int
+}
+
+func (e *codedErr) Error() string { return e.msg }
+
+// codeOf finds the code and status behind a binding failure, wherever it was wrapped.
+func codeOf(err error) (string, int, bool) {
+	var ce *codedErr
+	if errors.As(err, &ce) && ce.code != "" {
+		return ce.code, ce.status, true
+	}
+	var ae *common.APIError
+	if errors.As(err, &ae) {
+		return ae.Code, ae.Status, true
+	}
+	return "", 0, false
+}
+
+func errCode(decoded any) string {
+	if obj, ok := decoded.(map[string]any); ok {
+		if e, ok := obj["error"].(map[string]any); ok {
+			code, _ := e["code"].(string)
+			return code
+		}
+	}
+	return ""
 }
 
 // errMessage lifts the API's error message out, so a function sees the same text the
@@ -290,21 +329,23 @@ func errMessage(decoded any, status int) string {
 	return fmt.Sprintf("request failed with status %d", status)
 }
 
+var errTargetRequired = &codedErr{msg: "target.instance is required", code: "INVALID_ARGUMENT", status: 400}
+
 // readTarget reads the { instance, namespace } first argument every stub method takes.
 func readTarget(args []goja.Value) (target, error) {
 	if len(args) == 0 {
-		return target{}, fmt.Errorf("target.instance is required")
+		return target{}, errTargetRequired
 	}
 	obj, ok := args[0].(*goja.Object)
 	if !ok {
-		return target{}, fmt.Errorf("target.instance is required")
+		return target{}, errTargetRequired
 	}
 	inst := ""
 	if v := obj.Get("instance"); v != nil && !goja.IsUndefined(v) {
 		inst = v.String()
 	}
 	if inst == "" {
-		return target{}, fmt.Errorf("target.instance is required")
+		return target{}, errTargetRequired
 	}
 	ns := ""
 	if v := obj.Get("namespace"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {

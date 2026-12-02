@@ -45,7 +45,12 @@ const (
 	// code limit above, which it used to share — a function that accepts an uploaded file
 	// inline is not a function with a big bundle, and reading a request through the code
 	// limit truncated it at 1 MiB.
-	MaxRequestBytes = 10 << 20 // 10 MiB
+	MaxRequestBytes = 32 << 20 // 32 MiB, same as hosted
+	// A request body that does not declare its length is taken up to this, as hosted.
+	MaxUndeclaredRequestBytes = 1 << 20
+	// The biggest RESPONSE body a function may return, as hosted. Larger files belong in blob
+	// storage, handed out by a signed URL.
+	MaxResponseBytes = 32 << 20
 	// Stored versions kept per function, from the instance's `keepVersions` setting. The active
 	// version is always kept on top of it, however old.
 	DefaultKeepVersions = 3

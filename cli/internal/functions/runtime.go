@@ -30,13 +30,13 @@ import (
 	esbuild "github.com/evanw/esbuild/pkg/api"
 )
 
-// How long one invocation may run before it is interrupted.
-//
-// This is a WALL-CLOCK timeout, not the hosted `cpuMs`. It exists so a runaway loop in a
-// local function does not wedge the emulator — not to predict production behaviour. Worth
-// knowing: hosted, `cpuMs` is advisory — the platform enforces its own ceiling rather
-// than the value we set — so neither number is a guarantee your function will be stopped.
-const invocationTimeout = 30 * time.Second
+// How long one invocation may take, from the request to its answer: 60 seconds, as hosted, where
+// a function is a request and a response and anything still running at the deadline is answered
+// with a 504. It is wall-clock time, not the hosted `cpuMs`.
+var invocationTimeout = 60 * time.Second
+
+// ErrDeadline is what an invocation that ran past invocationTimeout returns.
+var ErrDeadline = errors.New("function did not answer within 60 seconds")
 
 func sha256Hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
@@ -132,6 +132,12 @@ func (h *Handler) run(in *invocation) (status int, header http.Header, body []by
 	// embedded interpreter gives us; it unwinds as a JS exception.
 	ctx, cancel := context.WithTimeout(context.Background(), invocationTimeout)
 	defer cancel()
+	// Whatever the interrupt unwound as, a run that hit the deadline says so.
+	defer func() {
+		if err != nil && ctx.Err() == context.DeadlineExceeded {
+			err = ErrDeadline
+		}
+	}()
 	done := make(chan struct{})
 	go func() {
 		select {
@@ -329,14 +335,26 @@ func readBody(r *http.Request) ([]byte, error) {
 		return nil, nil
 	}
 	defer r.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(r.Body, MaxRequestBytes+1))
+	// A body sent without a declared length (chunked) is taken up to 1 MB, as hosted; past that
+	// it must declare its length. A declared body may be up to MaxRequestBytes.
+	limit := MaxRequestBytes
+	if r.ContentLength < 0 {
+		limit = MaxUndeclaredRequestBytes
+	}
+	b, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > MaxRequestBytes {
+	if len(b) > limit {
+		if r.ContentLength < 0 {
+			return nil, ErrLengthRequired
+		}
 		return nil, ErrBodyTooLarge
 	}
 	return b, nil
 }
+
+// ErrLengthRequired is a body over 1 MB that did not declare its length.
+var ErrLengthRequired = errors.New("request body over 1 MB without a Content-Length")
 
 var _ = log.Printf
