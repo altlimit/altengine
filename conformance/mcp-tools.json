@@ -23,6 +23,7 @@
     "container_secrets_set", "container_service_deploy", "container_service_get", "container_service_list",
     "container_service_logs", "container_service_remove", "container_service_start", "container_service_stop",
     "domain_add", "domain_get", "domain_list", "domain_recheck", "domain_remove", "domain_repoint",
+    "domain_set_hsts",
     "create_instance",
     "datastore_aggregate", "datastore_create_index", "datastore_delete", "datastore_get",
     "datastore_list_collections", "datastore_list_indexes", "datastore_put", "datastore_query",
@@ -114,6 +115,7 @@
     "domain_list": "custom domains are registered with the hosted edge; the emulator serves no hostnames of its own",
     "domain_recheck": "custom domains are registered with the hosted edge; the emulator serves no hostnames of its own",
     "domain_remove": "custom domains are registered with the hosted edge; the emulator serves no hostnames of its own",
-    "domain_repoint": "custom domains are registered with the hosted edge; the emulator serves no hostnames of its own"
+    "domain_repoint": "custom domains are registered with the hosted edge; the emulator serves no hostnames of its own",
+    "domain_set_hsts": "custom domains are registered with the hosted edge; the emulator serves no hostnames of its own"
   }
 }
