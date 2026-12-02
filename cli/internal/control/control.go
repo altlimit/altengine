@@ -246,8 +246,8 @@ func defaultConfig(service string) map[string]any {
 			"maxTimeoutMs":          300000,
 			"maxConcurrent":         2,
 			"maxJobCostUsd":         1,
-			"maxServices":           3,
-			"maxServicesMonthlyUsd": 25,
+			"maxServices":           1,
+			"maxServicesMonthlyUsd": 35,
 			"allowDockerfiles":      false,
 		}
 	case "tasks":

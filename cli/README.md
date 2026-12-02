@@ -604,7 +604,7 @@ something answers `503 UNAVAILABLE`. Org API keys only. An instance runs nothing
 A definition is `{image | build: {dockerfile}, port?, size?, cmd?, env?, secrets?, health?: {path},
 sleep?, public?, blob?, default?, rebuild?}` with the hosted rules: an unknown field is refused,
 `image` must be in `allowedImages`, `build` needs `allowDockerfiles`, and the instance's
-`maxServices` (default 3) and `maxServicesMonthlyUsd` (default 25, checked against what the
+`maxServices` (default 1) and `maxServicesMonthlyUsd` (default 35, checked against what the
 services would cost hosted) bound how many it holds.
 
 Deploying builds and starts nothing: a service is `idle` until its first request, a `start`, or

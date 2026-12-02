@@ -88,7 +88,9 @@ func newServiceStack(t *testing.T, backend http.Handler, auths ...*auth.Store) *
 
 	inst := reg.GetOrCreate("container", "api")
 	s := &serviceStack{t: t, reg: reg, mux: mux, h: h, svcs: svcs, runner: runner, backend: srv, inst: inst}
-	s.config(map[string]any{"allowedImages": []any{"nginx:alpine", "ghcr.io/acme/*"}})
+	// Room for three: an instance holds ONE service by default, and most of these tests are about
+	// what several do to each other. The default itself is TestMaxServicesAndTheMonthlyCeiling's.
+	s.config(map[string]any{"allowedImages": []any{"nginx:alpine", "ghcr.io/acme/*"}, "maxServices": 3})
 	return s
 }
 
@@ -330,23 +332,34 @@ func TestDeployIsDeclarativeAndStartsNothing(t *testing.T) {
 }
 
 func TestMaxServicesAndTheMonthlyCeiling(t *testing.T) {
+	// The defaults: one service, and room in the monthly ceiling for three smalls.
+	if d := ParseConfig(map[string]any{}); d.MaxServices != 1 || d.MaxServicesMonthlyUSD != 35 {
+		t.Fatalf("defaults: %d services, $%v a month", d.MaxServices, d.MaxServicesMonthlyUSD)
+	}
+	one := newServiceStack(t, nil)
+	one.config(map[string]any{"maxServices": 1})
+	one.deploy("a", healthy)
+	refused(t, one.do("PUT", "/v1/container/api/services/b", healthy), 403, "QUOTA_EXCEEDED", "this instance may hold 1 service (maxServices)")
+
 	s := newServiceStack(t, nil)
 	s.config(map[string]any{"maxServicesMonthlyUsd": 100})
 	for _, n := range []string{"a", "b", "c"} {
 		s.deploy(n, healthy)
 	}
-	// One too many: the default is three.
+	// One too many for an instance told it may hold three.
 	refused(t, s.do("PUT", "/v1/container/api/services/d", healthy), 403, "QUOTA_EXCEEDED", "this instance may hold 3 services (maxServices)")
 	// Replacing one that exists is not adding one.
 	s.deploy("a", with(healthy, map[string]any{"port": 9000}))
 
-	// Three smalls are $31.54 a month hosted; a limit of $25 admits two.
+	// Three smalls are $31.54 a month hosted, which the default $35 admits; a fourth is not.
 	s2 := newServiceStack(t, nil)
-	s2.deploy("a", healthy)
-	s2.deploy("b", healthy)
-	refused(t, s2.do("PUT", "/v1/container/api/services/c", healthy), 403, "QUOTA_EXCEEDED", "above its limit of $25 (maxServicesMonthlyUsd)")
+	s2.config(map[string]any{"maxServices": 5})
+	for _, n := range []string{"a", "b", "c"} {
+		s2.deploy(n, healthy)
+	}
+	refused(t, s2.do("PUT", "/v1/container/api/services/d", healthy), 403, "QUOTA_EXCEEDED", "above its limit of $35 (maxServicesMonthlyUsd)")
 	// And a size that does not fit is refused on its own.
-	refused(t, s2.do("PUT", "/v1/container/api/services/a", with(healthy, map[string]any{"size": "medium"})), 403, "QUOTA_EXCEEDED", "$52.56 a month")
+	refused(t, s2.do("PUT", "/v1/container/api/services/a", with(healthy, map[string]any{"size": "medium"})), 403, "QUOTA_EXCEEDED", "$63.07 a month")
 
 	s2.config(map[string]any{"maxServices": 0})
 	refused(t, s2.do("PUT", "/v1/container/api/services/z", healthy), 403, "QUOTA_EXCEEDED", "may hold 0 services")
@@ -1179,7 +1192,7 @@ func TestAnUpgradePassesThrough(t *testing.T) {
 
 func TestServiceSettingsAreValidatedAndClamped(t *testing.T) {
 	d := ParseConfig(nil)
-	if d.MaxServices != 3 || d.MaxServicesMonthlyUSD != 25 || d.AllowDockerfiles || d.OnServiceChange != "" {
+	if d.MaxServices != 1 || d.MaxServicesMonthlyUSD != 35 || d.AllowDockerfiles || d.OnServiceChange != "" {
 		t.Fatalf("defaults: %+v", d)
 	}
 	c := ParseConfig(map[string]any{"maxServices": 99.0, "maxServicesMonthlyUsd": 1e9, "allowDockerfiles": "yes", "onServiceChange": "not a ref"})

@@ -32,9 +32,9 @@ import (
 )
 
 const (
-	DefaultMaxServices           = 3
+	DefaultMaxServices           = 1
 	MaxServicesCeiling           = 10
-	DefaultMaxServicesMonthlyUSD = 25.0
+	DefaultMaxServicesMonthlyUSD = 35.0
 	MaxServicesMonthlyUSDCeiling = 2000
 
 	MaxDockerfileBytes = 64 * 1024
