@@ -261,7 +261,7 @@ func defaultConfig(service string) map[string]any {
 		return map[string]any{
 			"settings": map[string]any{
 				"rateLimit": nil, "region": "auto", "acceptMode": "any", "inboundDailyCap": 5000,
-				"retentionDays": 7, "sendMode": "reply", "dailySendCap": nil, "keepRaw": true,
+				"retentionDays": 7, "sendMode": "reply", "dailySendCap": nil, "keepRaw": false, "keepAttachments": true,
 			},
 			"routes": []any{},
 		}

@@ -93,7 +93,7 @@ func (f *deployFlags) request(ref string) (manifest.Request, error) {
 	for k, v := range sec {
 		key, name, ok := strings.Cut(k, "/")
 		if !ok || key == "" || name == "" {
-			return req, fmt.Errorf("bad --secret %q: expected key/NAME=value (key is the functions instance's key in the manifest)", k+"=…")
+			return req, fmt.Errorf("bad --secret %q: expected key/NAME=value (key is the functions or container instance's key in the manifest)", k+"=…")
 		}
 		if req.Secrets[key] == nil {
 			req.Secrets[key] = map[string]string{}

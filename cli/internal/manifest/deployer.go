@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/altlimit/altengine/cli/internal/common"
+	"github.com/altlimit/altengine/cli/internal/container"
 	"github.com/altlimit/altengine/cli/internal/control"
 	"github.com/altlimit/altengine/cli/internal/devsite"
 )
@@ -276,7 +277,7 @@ func (d *Deployer) tool(ctx context.Context, name string, args map[string]any) (
 // --- addresses ------------------------------------------------------------------------------
 
 // linkOf is a hosted instance's local address. Functions and blob are path-addressed under the
-// API (/fn/<name>/, /blob/<name>/); a static site is its own port.
+// API (/fn/<name>/, /blob/<name>/, /run/<name>/); a static site is its own port.
 func (d *Deployer) linkOf(service, name string, port int) Link {
 	var u string
 	switch service {
@@ -284,6 +285,9 @@ func (d *Deployer) linkOf(service, name string, port int) Link {
 		u = d.api + "/fn/" + url.PathEscape(name) + "/"
 	case "blob":
 		u = d.api + "/blob/" + url.PathEscape(name) + "/"
+	case "container":
+		// The instance's own address: its default service.
+		u = d.api + container.ServicePathPrefix + url.PathEscape(name) + "/"
 	case "static":
 		if port == 0 {
 			return Link{}

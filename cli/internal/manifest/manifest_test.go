@@ -103,13 +103,13 @@ func TestParseKeepsTheOrderInstancesAreWrittenIn(t *testing.T) {
 }
 
 func TestParseRefusesVersionNameAndEmpty(t *testing.T) {
-	parseErr(t, base(M{"altengine": 2}), `format version`)
+	parseErr(t, base(M{"altengine": 3}), `format version`)
 	parseErr(t, base(M{"name": "Bad Name"}), `manifest.name`)
 	parseErr(t, base(M{"instances": M{}}), `at least one`)
 }
 
 func TestParseRefusesServicesALinkMustNotSetUp(t *testing.T) {
-	for _, svc := range []string{"automation", "container", "mailbox"} {
+	for _, svc := range []string{"automation", "mailbox"} {
 		parseErr(t, base(M{"instances": M{"x": M{"service": svc}}}), `must be one of`)
 	}
 }

@@ -3,8 +3,12 @@ package manifest
 // Carrying out a plan. A port of hosted apply.ts, in its order:
 //
 //   create instances  →  secrets/env  →  queues  →  indexes  →  config (all but functions/static)
-//   →  stage function versions  →  site files  →  activate functions  →  functions config
+//   →  container services  →  stage function versions  →  site files  →  mailbox file store
+//   →  mailbox names  →  activate functions  →  functions config  →  mailbox settings and routes
 //   →  publish site  →  static config  →  finish
+//
+// The mailbox steps are a v2 mailbox's one-time setup (mailboxes.go), run only for a mailbox this
+// deploy creates; its routes are turned on after the functions they hand mail to are live.
 //
 // Queues come before datastore triggers (a trigger names a queue that must exist). Function code is
 // stored with activate:false until every changed function of the instance is stored, then each is
@@ -220,7 +224,11 @@ func nowMS() int64 { return control.NowMS() }
 // steps runs every step in the hosted order. An error names the step it stopped at.
 func (r *run) steps() error {
 	m := r.p.m
-	hasConfig := func(d InstanceDecl) bool { return len(d.Config) > 0 || len(d.InitialConfig) > 0 }
+	// A mailbox's settings are its setup's, never a config merge.
+	hasConfig := func(d InstanceDecl) bool {
+		return d.Service != "mailbox" && (len(d.Config) > 0 || len(d.InitialConfig) > 0)
+	}
+	setup := func(d InstanceDecl) bool { return r.p.setup[d.Key] }
 	late := func(svc string) bool { return svc == "functions" || svc == "static" }
 	step := func(label string, f func() error) error {
 		if err := f(); err != nil {
@@ -249,6 +257,7 @@ func (r *run) steps() error {
 	each(func(d InstanceDecl) bool { return len(d.Queues) > 0 }, func(d InstanceDecl) string { return "Setting up queues on " + name(d) }, r.stepQueues)
 	each(func(d InstanceDecl) bool { return len(d.Indexes) > 0 }, func(d InstanceDecl) string { return "Adding indexes to " + name(d) }, r.stepIndexes)
 	each(func(d InstanceDecl) bool { return hasConfig(d) && !late(d.Service) }, func(d InstanceDecl) string { return "Configuring " + name(d) }, r.stepConfig)
+	each(func(d InstanceDecl) bool { return len(d.Services) > 0 || len(d.JobImages) > 0 }, func(d InstanceDecl) string { return "Deploying services on " + name(d) }, r.stepServices)
 	for _, d := range m.Instances {
 		for _, f := range d.Functions {
 			d, f := d, f
@@ -256,8 +265,11 @@ func (r *run) steps() error {
 		}
 	}
 	each(func(d InstanceDecl) bool { return d.Site != nil }, func(d InstanceDecl) string { return "Uploading site files of " + name(d) }, r.stepSite)
+	each(func(d InstanceDecl) bool { return setup(d) && d.FileStore != "" }, func(d InstanceDecl) string { return "Attaching the file store of " + name(d) }, r.stepMailboxStore)
+	each(func(d InstanceDecl) bool { return setup(d) && len(d.Addresses) > 0 }, func(d InstanceDecl) string { return "Registering the names of " + name(d) }, r.stepMailboxAddresses)
 	each(func(d InstanceDecl) bool { return len(d.Functions) > 0 }, func(d InstanceDecl) string { return "Switching " + name(d) + " to the new functions" }, r.stepActivateFunctions)
 	each(func(d InstanceDecl) bool { return d.Service == "functions" && hasConfig(d) }, func(d InstanceDecl) string { return "Configuring " + name(d) }, r.stepConfig)
+	each(setup, func(d InstanceDecl) string { return "Turning on the settings and routes of " + name(d) }, r.stepMailboxActivate)
 	each(func(d InstanceDecl) bool { return d.Site != nil }, func(d InstanceDecl) string { return "Publishing the site " + name(d) }, r.stepActivateSite)
 	each(func(d InstanceDecl) bool { return d.Service == "static" && hasConfig(d) }, func(d InstanceDecl) string { return "Configuring " + name(d) }, r.stepConfig)
 	for _, s := range list {
@@ -318,6 +330,10 @@ func (r *run) stepCreate(d InstanceDecl) error {
 	row.InstanceID = id
 	r.markCreated(d.Key, id)
 	r.save()
+	if d.Service == "mailbox" {
+		// Closed until its setup turns on the reviewed settings: no names, no sending, no routes.
+		return r.stepMailboxStage(d, name)
+	}
 	return nil
 }
 
@@ -326,6 +342,9 @@ func (r *run) fnPath(d InstanceDecl, suffix string) string {
 }
 
 func (r *run) stepSecrets(d InstanceDecl) error {
+	if d.Service == "container" {
+		return r.stepContainerSecrets(d)
+	}
 	stored, err := r.d.storedSecrets(r.ctx, r.p.names[d.Key])
 	if err != nil {
 		return err

@@ -25,24 +25,33 @@ import (
 	"unicode/utf8"
 
 	"github.com/altlimit/altengine/cli/internal/common"
+	"github.com/altlimit/altengine/cli/internal/container"
+	"github.com/altlimit/altengine/cli/internal/mailbox"
 )
 
-// FormatVersion is the manifest format version (`"altengine": 1`).
-const FormatVersion = 1
+// FormatVersions are the manifest format versions this build reads (`"altengine": 1` or `2`).
+// v1 keeps its grammar exactly; v2 adds mailboxes, container job images and mailbox grants.
+var FormatVersions = []int{1, 2}
 
-// DeployServices are the services a v1 manifest may declare or use, as hosted.
-var DeployServices = []string{"search", "datastore", "channel", "auth", "functions", "static", "tasks", "blob"}
+// DeployServices are the services a v1 manifest may declare or use, as hosted. A container
+// instance is here for its services: a manifest declares services, never jobs.
+var DeployServices = []string{"search", "datastore", "channel", "auth", "functions", "static", "tasks", "blob", "container"}
+
+// DeployServicesV2 adds mailbox: created and set up once (initialConfig, addresses, fileStore).
+var DeployServicesV2 = append(append([]string{}, DeployServices...), "mailbox")
 
 // HostedServices are served from a public address of their own: what `:url` and `:origin` name.
-var HostedServices = []string{"static", "functions", "blob"}
+var HostedServices = []string{"static", "functions", "blob", "container"}
 
 // Limits are the hosted MANIFEST_LIMITS.
 var Limits = struct {
 	Bytes, Instances, Uses, IndexesPerInstance, QueuesPerInstance, SecretsPerInstance int
-	FunctionsPerInstance, StaticFiles, Text, URL                                      int
+	FunctionsPerInstance, StaticFiles, ServicesPerInstance, Text, URL                 int
+	Addresses, JobImages, ImageRef                                                    int
 }{
 	Bytes: 2 * 1024 * 1024, Instances: 12, Uses: 8, IndexesPerInstance: 128, QueuesPerInstance: 20,
-	SecretsPerInstance: 32, FunctionsPerInstance: 100, StaticFiles: 5000, Text: 200, URL: 2048,
+	SecretsPerInstance: 32, FunctionsPerInstance: 100, StaticFiles: 5000, ServicesPerInstance: 10, Text: 200, URL: 2048,
+	Addresses: 32, JobImages: 50, ImageRef: 512,
 }
 
 // MaxVars caps the `vars` block.
@@ -173,12 +182,38 @@ type EnvVar struct {
 	Value string `json:"value"`
 }
 
+// DockerfileRef is a service's Dockerfile: a URL and the sha256 of its bytes.
+type DockerfileRef struct {
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
+}
+
+// ServiceDecl is one container service. What runs is pinned: an image by digest, or a Dockerfile
+// by the hash of its bytes, and a build takes nothing but that Dockerfile.
+type ServiceDecl struct {
+	Name       string            `json:"name"`
+	Image      string            `json:"image,omitempty"`
+	Dockerfile *DockerfileRef    `json:"dockerfile,omitempty"`
+	Cmd        []string          `json:"cmd,omitempty"`
+	Port       *float64          `json:"port,omitempty"`
+	Size       string            `json:"size,omitempty"`
+	Sleep      string            `json:"sleep,omitempty"`
+	Public     *bool             `json:"public,omitempty"`
+	Default    *bool             `json:"default,omitempty"`
+	Blob       string            `json:"blob,omitempty"`
+	HealthPath *string           `json:"healthPath,omitempty"`
+	Scale      map[string]any    `json:"scale,omitempty"`
+	Env        map[string]string `json:"env"`
+	Secrets    []string          `json:"secrets"`
+}
+
 // InstanceDecl is one instance the app creates.
 type InstanceDecl struct {
 	Key           string             `json:"key"`
 	Service       string             `json:"service"`
 	Suffix        string             `json:"suffix,omitempty"`
 	Region        string             `json:"region,omitempty"`
+	StorageClass  string             `json:"storageClass,omitempty"`
 	Config        map[string]any     `json:"config"`
 	InitialConfig map[string]any     `json:"initialConfig"`
 	Indexes       []IndexDecl        `json:"indexes"`
@@ -188,6 +223,14 @@ type InstanceDecl struct {
 	Env           []EnvVar           `json:"env"`
 	Site          *SiteDecl          `json:"site,omitempty"`
 	RuntimeConfig *RuntimeConfigDecl `json:"runtimeConfig,omitempty"`
+	// Services: container only, in manifest order.
+	Services []ServiceDecl `json:"services"`
+	// JobImages: v2 container only. Public images, pinned by digest, its jobs may run.
+	JobImages []string `json:"jobImages"`
+	// Addresses: v2 mailbox only. Names registered once, when the app's setup of it runs.
+	Addresses []string `json:"addresses"`
+	// FileStore: v2 mailbox only. `${key}` of the blob instance its files go to, attached once.
+	FileStore string `json:"fileStore,omitempty"`
 }
 
 // SourceDecl is `source.zip`: an archive the files come from (not supported yet, as hosted).
@@ -198,6 +241,7 @@ type SourceDecl struct {
 
 // Manifest is a parsed, validated manifest with every default filled in.
 type Manifest struct {
+	Altengine   int               `json:"altengine"`
 	Name        string            `json:"name"`
 	Title       string            `json:"title,omitempty"`
 	Description string            `json:"description,omitempty"`
@@ -237,6 +281,9 @@ type Ref struct {
 	Target  string `json:"target"`
 	Service string `json:"service"`
 	Level   string `json:"level"`
+	// Setup: made by a mailbox's one-time setup (initialConfig routes, fileStore). It counts only
+	// where that setup runs.
+	Setup bool `json:"setup,omitempty"`
 }
 
 // --- errors -----------------------------------------------------------------------------------
@@ -419,14 +466,14 @@ func level(v any, where string) string {
 	return s
 }
 
-func service(v any, where string) string {
+func service(v any, where string, allowed []string) string {
 	s, isStr := v.(string)
-	if !isStr || !isOneOf(s, DeployServices) {
+	if !isStr || !isOneOf(s, allowed) {
 		got := ""
 		if isStr {
 			got = fmt.Sprintf(" (got '%s')", s)
 		}
-		bad("%s must be one of %s%s", where, strings.Join(DeployServices, ", "), got)
+		bad("%s must be one of %s%s", where, strings.Join(allowed, ", "), got)
 	}
 	return s
 }
@@ -514,6 +561,8 @@ func ValidateAppName(name string) error {
 var forbiddenConfig = map[string][]string{
 	"functions": {"functions", "secretsBlob"},
 	"static":    {"activeDeployment"},
+	// What may run is derived from the images the manifest declares, never widened by config.
+	"container": {"allowedImages", "allowDockerfiles"},
 }
 
 // --- references ---------------------------------------------------------------------------------
@@ -522,6 +571,15 @@ type refCtx struct {
 	from  string
 	kinds map[string]string
 	refs  *[]Ref
+	// addresses: a v2 mailbox's, which `acceptMode: registered` needs.
+	addresses []string
+}
+
+// asSetup marks every reference made since `from` as part of a mailbox's one-time setup.
+func asSetup(ctx *refCtx, from int) {
+	for i := from; i < len(*ctx.refs); i++ {
+		(*ctx.refs)[i].Setup = true
+	}
 }
 
 func refTo(ctx *refCtx, raw, field, want, lvl string) {
@@ -672,6 +730,24 @@ func configRefs(ctx *refCtx, svc string, config *Obj) {
 			noStray(without(o, "queue"), fmt.Sprintf("%s.config.triggers[%d]", ctx.from, i))
 		}
 		delete(rest.M, "triggers")
+	}
+	if svc == "container" {
+		if config.get("blobStore") != nil {
+			bs, ok := config.get("blobStore").(string)
+			if !ok {
+				bad("%s.config.blobStore must be a reference like ${key}", ctx.from)
+			}
+			// A service or job on the instance can write there.
+			refTo(ctx, bs, "config.blobStore", "blob", "write")
+			delete(rest.M, "blobStore")
+		}
+		for _, field := range []string{"onComplete", "onServiceChange"} {
+			if config.get(field) == nil {
+				continue
+			}
+			slashRef(ctx, config.get(field), "config."+field, "functions", "read")
+			delete(rest.M, field)
+		}
 	}
 	if svc == "datastore" && config.get("live") != nil {
 		live := obj(config.get("live"), ctx.from+".config.live")
@@ -860,6 +936,412 @@ func parseEnv(v any, where string, kinds map[string]string) []EnvVar {
 	return out
 }
 
+// clip is `s.slice(0, n)` for an echoed name in a message.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+// errMessage is an error's text as hosted puts it in a message.
+func errMessage(err error) string {
+	if ae, ok := err.(*common.APIError); ok {
+		return ae.Message
+	}
+	return err.Error()
+}
+
+var (
+	digestPinned  = regexp.MustCompile(`@sha256:[a-f0-9]{64}$`)
+	serviceNameRE = regexp.MustCompile(`^[a-z](?:[a-z0-9-]{0,18}[a-z0-9])?$`)
+	anyEnvNameRE  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	mailLocalRE   = regexp.MustCompile(`^[a-z0-9._-]{1,64}$`)
+	serviceFields = []string{"image", "build", "cmd", "port", "size", "sleep", "public", "default", "blob", "health", "env", "secrets", "scale"}
+)
+
+// parseServiceEnv is a service's `env`: any env var name, and values that may name this
+// manifest's instances.
+func parseServiceEnv(v any, where string, kinds map[string]string) map[string]string {
+	o := optObj(v, where)
+	count(o, Limits.SecretsPerInstance, where)
+	out := map[string]string{}
+	for _, name := range o.Keys {
+		if !anyEnvNameRE.MatchString(name) {
+			bad("%s: '%s' is not an environment variable name", where, clip(name, 40))
+		}
+		s, ok := jsString(o.M[name])
+		if !ok {
+			bad("%s.%s must be a string", where, name)
+		}
+		if utf8.RuneCountInString(s) > 4096 {
+			bad("%s.%s is longer than 4096 characters", where, name)
+		}
+		for _, m := range placeholder.FindAllStringSubmatch(s, -1) {
+			kind, ok := kinds[m[1]]
+			if !ok {
+				bad("%s.%s: ${%s} is not declared in instances or uses", where, name, m[1])
+			}
+			if m[2] != "" && !IsHosted(kind) {
+				bad("%s.%s: a %s instance has no %s", where, name, kind, m[2])
+			}
+		}
+		out[name] = s
+	}
+	return out
+}
+
+// parseServices is the `services` of a container instance: what a MANIFEST may say about one.
+// What a service may be is decided where it is deployed (container.ParseServiceSpec), which the
+// planner runs.
+func parseServices(v any, where string, kinds map[string]string, secrets []SecretDecl) []ServiceDecl {
+	o := optObj(v, where)
+	count(o, Limits.ServicesPerInstance, where)
+	declared := map[string]bool{}
+	for _, sd := range secrets {
+		declared[sd.Name] = true
+	}
+	out := []ServiceDecl{}
+	defaults := 0
+	for _, name := range o.Keys {
+		w := where + "." + name
+		if !serviceNameRE.MatchString(name) || strings.Contains(name, "--") {
+			bad("%s: '%s' must be 1-20 lowercase letters, digits or hyphens, starting with a letter", where, clip(name, 40))
+		}
+		d := obj(o.M[name], w)
+		for _, k := range d.Keys {
+			if !isOneOf(k, serviceFields) {
+				bad("%s.%s is not a field of a service", w, clip(k, 40))
+			}
+		}
+		hasImage, hasBuild := d.get("image") != nil, d.get("build") != nil
+		if hasImage == hasBuild {
+			bad("%s must have exactly one of 'image' and 'build'", w)
+		}
+		decl := ServiceDecl{Name: name, Env: parseServiceEnv(d.get("env"), w+".env", kinds), Secrets: []string{}}
+		if hasImage {
+			img, ok := d.get("image").(string)
+			if !ok || !digestPinned.MatchString(strings.TrimSpace(img)) {
+				bad("%s.image must be pinned by digest, like 'ghcr.io/acme/api@sha256:<64 hex>' — a tag can be moved after this manifest was reviewed", w)
+			}
+			decl.Image = strings.TrimSpace(img)
+		} else {
+			b := obj(d.get("build"), w+".build")
+			if b.has("context") {
+				bad("%s.build.context cannot be set by a manifest — a deployed service is built from its Dockerfile alone", w)
+			}
+			for _, k := range b.Keys {
+				if k != "dockerfile" {
+					bad("%s.build.%s is not a field of a build", w, clip(k, 40))
+				}
+			}
+			f := obj(b.get("dockerfile"), w+".build.dockerfile")
+			sha, _ := f.get("sha256").(string)
+			sha = strings.ToLower(sha)
+			if !hex64.MatchString(sha) {
+				bad("%s.build.dockerfile.sha256 must be the hex sha256 of the Dockerfile's bytes", w)
+			}
+			decl.Dockerfile = &DockerfileRef{URL: urlRef(f.get("url"), w+".build.dockerfile.url"), SHA256: sha}
+		}
+		if d.get("secrets") != nil {
+			list, ok := d.get("secrets").([]any)
+			names := []string{}
+			for _, x := range list {
+				n, isStr := x.(string)
+				if !isStr {
+					ok = false
+					break
+				}
+				names = append(names, n)
+			}
+			if !ok {
+				bad("%s.secrets must be a list of secret names", w)
+			}
+			for _, n := range names {
+				if !declared[n] {
+					bad("%s.secrets: '%s' is not declared in the instance's secrets", w, clip(n, 64))
+				}
+				if _, dup := decl.Env[n]; dup {
+					bad("%s: '%s' is both a secret and an env value", w, n)
+				}
+				if !isOneOf(n, decl.Secrets) {
+					decl.Secrets = append(decl.Secrets, n)
+				}
+			}
+		}
+		if d.get("cmd") != nil {
+			list, ok := d.get("cmd").([]any)
+			cmd := []string{}
+			for _, x := range list {
+				s, isStr := x.(string)
+				if !isStr {
+					ok = false
+					break
+				}
+				cmd = append(cmd, s)
+			}
+			if !ok {
+				bad("%s.cmd must be a list of strings", w)
+			}
+			decl.Cmd = cmd
+		}
+		if d.get("port") != nil {
+			n, ok := number(d.get("port"))
+			if !ok {
+				bad("%s.port must be a number", w)
+			}
+			decl.Port = &n
+		}
+		for _, k := range []string{"size", "sleep", "blob"} {
+			if d.get(k) == nil {
+				continue
+			}
+			s, ok := d.get(k).(string)
+			if !ok {
+				bad("%s.%s must be a string", w, k)
+			}
+			switch k {
+			case "size":
+				decl.Size = s
+			case "sleep":
+				decl.Sleep = s
+			default:
+				decl.Blob = s
+			}
+		}
+		for _, k := range []string{"public", "default"} {
+			if d.get(k) == nil {
+				continue
+			}
+			b, ok := d.get(k).(bool)
+			if !ok {
+				bad("%s.%s must be true or false", w, k)
+			}
+			if k == "public" {
+				decl.Public = &b
+			} else {
+				decl.Default = &b
+			}
+		}
+		if decl.Default != nil && *decl.Default {
+			defaults++
+		}
+		if d.get("health") != nil {
+			h := obj(d.get("health"), w+".health")
+			p, ok := h.get("path").(string)
+			if !ok {
+				bad("%s.health.path must be a path", w)
+			}
+			decl.HealthPath = &p
+		}
+		if d.get("scale") != nil {
+			sc := obj(d.get("scale"), w+".scale")
+			decl.Scale = map[string]any{}
+			for _, k := range sc.Keys {
+				if k != "min" && k != "max" {
+					bad("%s.scale.%s is not a field of scale", w, clip(k, 40))
+				}
+				n, ok := number(sc.M[k])
+				if !ok {
+					bad("%s.scale.%s must be a number", w, k)
+				}
+				decl.Scale[k] = n
+			}
+		}
+		// References are for env only: a placeholder in a command or a path would be resolved
+		// into something nobody reviewed as a reference.
+		noStray(without(d, "env"), w)
+		out = append(out, decl)
+	}
+	if defaults > 1 {
+		bad("%s: only one service can be the default", where)
+	}
+	return out
+}
+
+// --- v2: mailboxes and job images ------------------------------------------------------------
+
+// mailboxSettings are the settings a manifest may set on a mailbox, once, at creation.
+var mailboxSettings = []string{"acceptMode", "sendMode", "dailySendCap", "inboundDailyCap", "retentionDays", "keepRaw", "keepAttachments", "rateLimit"}
+
+// routeTargets: what a manifest's route may hand mail to. A webhook sends mail out of the
+// platform; an owner adds one in the mailbox's settings.
+var routeTargets = []struct{ kind, service, level string }{
+	{"function", "functions", "read"},
+	{"channel", "channel", "write"},
+	{"queue", "tasks", "write"},
+}
+
+// mailboxInitial is a mailbox's `initialConfig`: `settings` and `routes`, checked by the
+// mailbox's own validators.
+func mailboxInitial(ctx *refCtx, raw *Obj) map[string]any {
+	w := "instances." + ctx.from + ".initialConfig"
+	for _, k := range raw.Keys {
+		if k != "settings" && k != "routes" {
+			bad("%s.%s is not something a manifest sets on a mailbox (settings, routes)", w, clip(k, 40))
+		}
+	}
+	settings := optObj(raw.get("settings"), w+".settings")
+	for _, k := range settings.Keys {
+		if k == "region" {
+			bad("%s.settings.region: set region on the instance (instances.%s.region)", w, ctx.from)
+		}
+		if !isOneOf(k, mailboxSettings) {
+			bad("%s.settings.%s cannot be set by a manifest", w, clip(k, 40))
+		}
+	}
+	noStray(settings, w+".settings")
+	out := map[string]any{}
+	if raw.get("settings") != nil {
+		out["settings"] = Plain(settings)
+	}
+	if raw.get("routes") != nil {
+		list, ok := raw.get("routes").([]any)
+		if !ok {
+			bad("%s.routes must be a list", w)
+		}
+		if len(list) > mailbox.MaxRoutes {
+			bad("%s.routes has more than %d routes", w, mailbox.MaxRoutes)
+		}
+		start := len(*ctx.refs)
+		// Checked as the mailbox will check it, with each target's instance part stood in for.
+		standIn := []any{}
+		for i, r := range list {
+			ro := obj(r, fmt.Sprintf("%s.routes[%d]", w, i))
+			for _, k := range ro.Keys {
+				if k != "match" && k != "do" {
+					bad("%s.routes[%d].%s is not a field of a route", w, i, clip(k, 40))
+				}
+			}
+			noStray(ro.get("match"), fmt.Sprintf("%s.routes[%d].match", w, i))
+			do, ok := ro.get("do").([]any)
+			if !ok || len(do) == 0 {
+				bad("%s.routes[%d].do must be a non-empty list of actions", w, i)
+			}
+			if len(do) > mailbox.MaxActionsPerRoute {
+				bad("%s.routes[%d].do has more than %d actions", w, i, mailbox.MaxActionsPerRoute)
+			}
+			actions := []any{}
+			for j, a := range do {
+				aw := fmt.Sprintf("%s.routes[%d].do[%d]", w, i, j)
+				ao := obj(a, aw)
+				if ao.get("webhook") != nil {
+					bad("%s: a webhook is added by the mailbox's owner in its settings, not by a manifest", aw)
+				}
+				var kinds []int
+				for t, rt := range routeTargets {
+					if ao.get(rt.kind) != nil {
+						kinds = append(kinds, t)
+					}
+				}
+				if len(kinds) != 1 {
+					bad("%s must have exactly one of function, channel or queue", aw)
+				}
+				t := routeTargets[kinds[0]]
+				for _, k := range ao.Keys {
+					if k != t.kind && !(k == "includeText" && t.kind == "channel") {
+						bad("%s.%s is not a field of this action", aw, clip(k, 40))
+					}
+				}
+				slashRef(ctx, ao.get(t.kind), fmt.Sprintf("initialConfig.routes[%d].do[%d].%s", i, j, t.kind), t.service, t.level)
+				target := ao.get(t.kind).(string)
+				act := Plain(ao).(map[string]any)
+				act[t.kind] = "x" + target[strings.Index(target, "/"):]
+				actions = append(actions, act)
+			}
+			standIn = append(standIn, map[string]any{"match": Plain(ro.get("match")), "do": actions})
+		}
+		asSetup(ctx, start)
+		if _, err := mailbox.ValidateRoutes(standIn); err != nil {
+			bad("%s.%s", w, errMessage(err))
+		}
+		out["routes"] = Plain(raw.get("routes"))
+	}
+	st := out["settings"]
+	if st == nil {
+		st = map[string]any{}
+	}
+	if err := mailbox.ValidateConfig(map[string]any{"settings": st, "routes": []any{}}); err != nil {
+		bad("%s.settings: %s", w, errMessage(err))
+	}
+	if settings.get("acceptMode") == "registered" && len(ctx.addresses) == 0 {
+		bad("instances.%s: acceptMode 'registered' receives mail only for registered names — list them in addresses", ctx.from)
+	}
+	return out
+}
+
+// mailboxAddresses is a mailbox's `addresses`: unique names, as a person would register them,
+// no plus tags.
+func mailboxAddresses(v any, where string) []string {
+	out := []string{}
+	if v == nil {
+		return out
+	}
+	list, ok := v.([]any)
+	if !ok {
+		bad("%s must be a list of names", where)
+	}
+	if len(list) > Limits.Addresses {
+		bad("%s has more than %d names", where, Limits.Addresses)
+	}
+	for _, raw := range list {
+		s, ok := raw.(string)
+		if !ok {
+			bad("%s must be a list of names", where)
+		}
+		local := strings.ToLower(strings.TrimSpace(s))
+		if !mailLocalRE.MatchString(local) {
+			bad("%s: '%s' must be 1-64 lowercase letters, digits, '.', '_' or '-' (no '+')", where, clip(s, 64))
+		}
+		if isOneOf(local, out) {
+			bad("%s: '%s' is listed twice", where, local)
+		}
+		out = append(out, local)
+	}
+	return out
+}
+
+// jobImages is a container's `jobImages`: public images pinned by digest, which its jobs may run.
+func jobImages(v any, where string) []string {
+	list, ok := v.([]any)
+	if !ok || len(list) == 0 {
+		bad("%s must list 1 to %d images", where, Limits.JobImages)
+	}
+	if len(list) > Limits.JobImages {
+		bad("%s has more than %d images", where, Limits.JobImages)
+	}
+	out := []string{}
+	for _, raw := range list {
+		s, ok := raw.(string)
+		if !ok {
+			bad("%s must be a list of image references", where)
+		}
+		image := strings.TrimSpace(s)
+		if len(image) > Limits.ImageRef {
+			bad("%s: an image reference is at most %d characters", where, Limits.ImageRef)
+		}
+		if !digestPinned.MatchString(image) {
+			bad("%s: '%s' must be pinned by digest, like 'ghcr.io/acme/job@sha256:<64 hex>' — a tag can be moved after this manifest was reviewed", where, clip(image, 80))
+		}
+		if refused := container.ServiceImageRefusal(image); refused != "" {
+			bad("%s: %s", where, refused)
+		}
+		if isOneOf(image, out) {
+			bad("%s: '%s' is listed twice", where, clip(image, 80))
+		}
+		out = append(out, image)
+	}
+	return out
+}
+
+// v2InstanceFields: every field an instance may have in a v2 manifest. v1 ignores what it does
+// not know.
+var (
+	v2InstanceFields = []string{"service", "suffix", "region", "storageClass", "config", "initialConfig", "indexes", "queues", "secrets",
+		"functions", "env", "site", "runtimeConfig", "services", "jobImages", "addresses", "fileStore"}
+	v2OnlyFields = []string{"jobImages", "addresses", "fileStore"}
+)
+
 // --- parse ------------------------------------------------------------------------------------
 
 func parseModule(v any, where string) ModuleRef {
@@ -1018,8 +1500,15 @@ func parse(raw any, varSources []map[string]string) (*Manifest, []Ref) {
 	vars := readVarDecls(raw)
 	varValues := resolveVarValues(vars, varSources)
 	o := obj(substituteVars(raw, varValues), "manifest")
-	if v, ok := number(o.get("altengine")); !ok || v != FormatVersion {
-		bad("manifest.altengine must be %d (the manifest format version)", FormatVersion)
+	version := 0
+	if v, ok := number(o.get("altengine")); ok && (v == 1 || v == 2) {
+		version = int(v)
+	} else {
+		bad("manifest.altengine must be 1 or 2 (the manifest format version)")
+	}
+	services := DeployServices
+	if version == 2 {
+		services = DeployServicesV2
 	}
 	name, _ := o.get("name").(string)
 	if !AppNameRE.MatchString(name) {
@@ -1058,7 +1547,7 @@ func parse(raw any, varSources []map[string]string) (*Manifest, []Ref) {
 			bad("uses key '%s' must be lowercase letters, digits or hyphens, starting with a letter", key)
 		}
 		u := obj(usesRaw.M[key], "uses."+key)
-		svc := service(u.get("service"), "uses."+key+".service")
+		svc := service(u.get("service"), "uses."+key+".service", services)
 		uses = append(uses, UsesDecl{
 			Key: key, Service: svc, Level: level(u.get("level"), "uses."+key+".level"),
 			Why: text(u.get("why"), "uses."+key+".why", Limits.Text), Suggest: text(u.get("suggest"), "uses."+key+".suggest", 100),
@@ -1072,8 +1561,8 @@ func parse(raw any, varSources []map[string]string) (*Manifest, []Ref) {
 		if _, dup := kinds[key]; dup {
 			bad("'%s' is declared in both instances and uses", key)
 		}
-		svc := service(obj(instRaw.M[key], "instances."+key).get("service"), "instances."+key+".service")
-		if isOneOf(key, DeployServices) && key != svc {
+		svc := service(obj(instRaw.M[key], "instances."+key).get("service"), "instances."+key+".service", services)
+		if isOneOf(key, services) && key != svc {
 			bad("instances.%s is named after the %s service but declares %s", key, key, svc)
 		}
 		kinds[key] = svc
@@ -1085,9 +1574,49 @@ func parse(raw any, varSources []map[string]string) (*Manifest, []Ref) {
 	for _, key := range instRaw.Keys {
 		d := obj(instRaw.M[key], "instances."+key)
 		svc := kinds[key]
+		if version == 1 {
+			for _, f := range v2OnlyFields {
+				if d.get(f) != nil {
+					bad("instances.%s.%s needs a version 2 manifest (\"altengine\": 2)", key, f)
+				}
+			}
+		} else {
+			for _, f := range d.Keys {
+				if !isOneOf(f, v2InstanceFields) {
+					bad("instances.%s.%s is not a field of an instance", key, clip(f, 40))
+				}
+			}
+		}
 		ctx := &refCtx{from: key, kinds: kinds, refs: &refs}
 		configs := map[string]map[string]any{}
-		for _, field := range []string{"config", "initialConfig"} {
+		isMailbox := svc == "mailbox"
+		var addresses []string
+		fileStore := ""
+		if isMailbox {
+			// Set up once, when the app creates it; after that a mailbox's settings are its owner's.
+			if len(optObj(d.get("config"), "instances."+key+".config").Keys) > 0 {
+				bad("instances.%s.config: a mailbox is set up once, when the app creates it — put its settings in initialConfig; changes after that are made in the mailbox's own settings", key)
+			}
+			addresses = mailboxAddresses(d.get("addresses"), "instances."+key+".addresses")
+			ctx.addresses = addresses
+			if d.get("fileStore") != nil {
+				fs, ok := d.get("fileStore").(string)
+				if !ok {
+					bad("instances.%s.fileStore must be a reference like ${key} to a blob instance", key)
+				}
+				start := len(refs)
+				refTo(ctx, fs, "fileStore", "blob", "write")
+				asSetup(ctx, start)
+				fileStore = fs
+			}
+			configs["config"] = map[string]any{}
+			configs["initialConfig"] = mailboxInitial(ctx, optObj(d.get("initialConfig"), "instances."+key+".initialConfig"))
+		}
+		configFields := []string{"config", "initialConfig"}
+		if isMailbox {
+			configFields = nil
+		}
+		for _, field := range configFields {
 			c := optObj(d.get(field), fmt.Sprintf("instances.%s.%s", key, field))
 			if c.has("region") {
 				bad("instances.%s.%s.region: set region on the instance (instances.%s.region), not in %s", key, field, key, field)
@@ -1102,7 +1631,11 @@ func parse(raw any, varSources []map[string]string) (*Manifest, []Ref) {
 		}
 
 		decl := InstanceDecl{Key: key, Service: svc, Config: configs["config"], InitialConfig: configs["initialConfig"],
-			Indexes: []IndexDecl{}, Queues: []QueueDecl{}, Secrets: []SecretDecl{}, Functions: []FunctionDecl{}, Env: []EnvVar{}}
+			Indexes: []IndexDecl{}, Queues: []QueueDecl{}, Secrets: []SecretDecl{}, Functions: []FunctionDecl{}, Env: []EnvVar{},
+			Services: []ServiceDecl{}, JobImages: []string{}, Addresses: addresses, FileStore: fileStore}
+		if decl.Addresses == nil {
+			decl.Addresses = []string{}
+		}
 		if sfx := d.get("suffix"); sfx != nil {
 			s, ok := sfx.(string)
 			if !ok || !keyRE.MatchString(s) {
@@ -1119,6 +1652,12 @@ func parse(raw any, varSources []map[string]string) (*Manifest, []Ref) {
 			bad("instances.%s would have the same name as instances.%s", key, other)
 		}
 		tails[tail] = key
+		if sc, present := d.M["storageClass"]; present {
+			if (svc != "datastore" && svc != "search") || (sc != "standard" && sc != "large") {
+				bad("instances.%s.storageClass: expected standard or large on Search or Datastore", key)
+			}
+			decl.StorageClass = sc.(string)
+		}
 		if d.get("region") != nil {
 			decl.Region = text(d.get("region"), "instances."+key+".region", 40)
 		}
@@ -1130,11 +1669,18 @@ func parse(raw any, varSources []map[string]string) (*Manifest, []Ref) {
 		}
 		only("indexes", "datastore")
 		only("queues", "tasks")
-		only("secrets", "functions")
+		// Functions and containers each hold secrets of their own; nothing else does.
+		if d.get("secrets") != nil && svc != "functions" && svc != "container" {
+			bad("instances.%s.secrets is only for functions and container instances", key)
+		}
+		only("services", "container")
 		only("functions", "functions")
 		only("env", "functions")
 		only("site", "static")
 		only("runtimeConfig", "static")
+		only("jobImages", "container")
+		only("addresses", "mailbox")
+		only("fileStore", "mailbox")
 
 		decl.Indexes = parseIndexes(d.get("indexes"), "instances."+key+".indexes")
 
@@ -1147,6 +1693,28 @@ func parse(raw any, varSources []map[string]string) (*Manifest, []Ref) {
 		}
 
 		decl.Secrets = parseSecrets(d.get("secrets"), "instances."+key+".secrets")
+		if svc == "container" {
+			// A container's secret is an environment variable of a machine: there is no proxy to
+			// hold it back from, so the function-only egress form means nothing here.
+			for _, sd := range decl.Secrets {
+				if sd.Egress {
+					bad("instances.%s.secrets.%s: 'egress' is for functions", key, sd.Name)
+				}
+			}
+			decl.Services = parseServices(d.get("services"), "instances."+key+".services", kinds, decl.Secrets)
+			if version == 1 {
+				if len(decl.Services) == 0 {
+					bad("instances.%s is a container instance with no services — a manifest declares services, not jobs", key)
+				}
+			} else {
+				if d.get("jobImages") != nil {
+					decl.JobImages = jobImages(d.get("jobImages"), "instances."+key+".jobImages")
+				}
+				if len(decl.Services) == 0 && len(decl.JobImages) == 0 {
+					bad("instances.%s is a container instance with no services and no jobImages — declare what it may run", key)
+				}
+			}
+		}
 		decl.Env = parseEnv(d.get("env"), "instances."+key+".env", kinds)
 		for _, e := range decl.Env {
 			for _, s := range decl.Secrets {
@@ -1168,7 +1736,7 @@ func parse(raw any, varSources []map[string]string) (*Manifest, []Ref) {
 			g := optObj(fo.get("grants"), w+".grants")
 			for _, gk := range g.Keys {
 				lvl := level(g.M[gk], fmt.Sprintf("%s.grants['%s']", w, gk))
-				colonRef(ctx, gk, "functions."+fn+".grants", DeployServices, lvl)
+				colonRef(ctx, gk, "functions."+fn+".grants", services, lvl)
 				grants[gk] = lvl
 			}
 			var schedules []string
@@ -1245,6 +1813,7 @@ func parse(raw any, varSources []map[string]string) (*Manifest, []Ref) {
 	}
 
 	m := &Manifest{
+		Altengine:   version,
 		Name:        name,
 		Title:       text(o.get("title"), "manifest.title", 80),
 		Description: text(o.get("description"), "manifest.description", 500),

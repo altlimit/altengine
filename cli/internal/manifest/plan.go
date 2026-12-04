@@ -174,7 +174,10 @@ type planned struct {
 	bindings map[string]string // uses key → instance id
 	rows     map[string]*row   // instance key → existing instance (create: absent)
 	actions  map[string]string
-	plan     *Plan
+	// setup: v2 mailbox keys whose one-time setup this deploy runs (created now, or by a run
+	// that failed before it finished).
+	setup map[string]bool
+	plan  *Plan
 }
 
 // lookup finds an instance by name or id.
@@ -542,6 +545,28 @@ func (d *Deployer) buildPlan(ctx context.Context, p *planned, wantBind map[strin
 		p.names[d.Key] = InstanceName(p.app, d.Key, d.Service, d.Suffix)
 	}
 
+	pending := map[string]bool{}
+	if install != nil {
+		for _, k := range install.PendingInitial {
+			pending[k] = true
+		}
+	}
+	// Which mailboxes this deploy sets up. A setup that is skipped makes no references, so its
+	// references grant nothing and are not reviewed.
+	p.setup = map[string]bool{}
+	for _, decl := range m.Instances {
+		if decl.Service == "mailbox" && (d.byName("mailbox", p.names[decl.Key]) == nil || pending[decl.Key]) {
+			p.setup[decl.Key] = true
+		}
+	}
+	effective := []Ref{}
+	for _, r := range refs {
+		if !r.Setup || p.setup[r.From] {
+			effective = append(effective, r)
+		}
+	}
+	refs, p.refs = effective, effective
+
 	// --- bindings (uses) ---
 	installed := map[string]*InstallInstance{}
 	if install != nil {
@@ -651,13 +676,6 @@ func (d *Deployer) buildPlan(ctx context.Context, p *planned, wantBind map[strin
 		}
 	}
 
-	pending := map[string]bool{}
-	if install != nil {
-		for _, k := range install.PendingInitial {
-			pending[k] = true
-		}
-	}
-
 	instances := []PlanInstance{}
 	secrets := []PlanSecret{}
 	for _, decl := range m.Instances {
@@ -705,6 +723,9 @@ func (d *Deployer) buildPlan(ctx context.Context, p *planned, wantBind map[strin
 				line += " at " + *item.URL
 			}
 			item.Changes = append(item.Changes, line)
+			if decl.StorageClass == "large" {
+				item.Changes = append(item.Changes, "large storage capacity (hosted only: the emulator has one kind of storage)")
+			}
 			if decl.Region != "" {
 				if err := common.CheckRegion(map[string]any{"region": decl.Region}); err != nil {
 					item.Problems = append(item.Problems, "region must be one of: "+strings.Join(common.Regions, ", "))
@@ -720,7 +741,8 @@ func (d *Deployer) buildPlan(ctx context.Context, p *planned, wantBind map[strin
 		if created {
 			initial = decl.InitialConfig
 		}
-		if (len(decl.Config) > 0 || len(initial) > 0) && item.Action != "conflict" && allBound {
+		// A mailbox's settings are its setup's (below), never a config merge.
+		if decl.Service != "mailbox" && (len(decl.Config) > 0 || len(initial) > 0) && item.Action != "conflict" && allBound {
 			problem := func() string {
 				resolved, err := ResolveRefs(ExpandOriginLists(decl.Service, decl.Config, origins), p.names, links)
 				if err != nil {
@@ -822,6 +844,32 @@ func (d *Deployer) buildPlan(ctx context.Context, p *planned, wantBind map[strin
 					item.Changes = append(item.Changes, fmt.Sprintf("deploy function %s (%s)", f.Name, why))
 				}
 			}
+		}
+
+		if decl.Service == "container" {
+			var set map[string]any
+			if allBound {
+				v, err := ResolveRefs(mergeKeys(decl.Config, initial), p.names, links)
+				if err != nil {
+					item.Problems = append(item.Problems, "config: "+errMessage(err))
+				} else {
+					set = v.(map[string]any)
+				}
+			}
+			cs, err := d.planContainer(ctx, decl, &item, r, set, func(env map[string]string) (map[string]string, error) {
+				v, err := ResolveRefs(env, p.names, links)
+				if err != nil {
+					return nil, err
+				}
+				return v.(map[string]string), nil
+			})
+			if err != nil {
+				return nil, err
+			}
+			secrets = append(secrets, cs...)
+		}
+		if decl.Service == "mailbox" && item.Action != "conflict" {
+			warnings = append(warnings, d.planMailbox(decl, &item, r, p.setup[decl.Key], allBound, p.names)...)
 		}
 
 		if decl.Site != nil && decl.Site.Files != nil {

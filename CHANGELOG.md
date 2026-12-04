@@ -7,6 +7,11 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
 
 ### CLI
 
+- `altengine dev deploy` reads version 2 manifests (`"altengine": 2`): a mailbox is created with
+  its names, file store, settings and routes, once; a container instance may declare job images
+  (`jobImages`); a function may be granted a mailbox. Version 1 and 2 manifests may declare a
+  container instance's services, with their secrets (`--secret <key>/NAME=value`).
+- A new local mailbox starts with `keepRaw: false` and `keepAttachments: true`, as hosted.
 - The emulator holds functions to the hosted limits: a request and a response of at most 32 MB
   each (`413` before the run; `500 RESPONSE_TOO_LARGE`), a request body without a
   `Content-Length` of at most 1 MB (`411 LENGTH_REQUIRED`), 60 seconds to answer (`504

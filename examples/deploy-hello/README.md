@@ -10,6 +10,17 @@ and the functions that connect them, each saying hello.
 | `web` | A container service that answers "Hello, world" over HTTP and sleeps when idle, plus one job image. |
 | `fns` | `info` (the mailbox address), `container` (calls the service), `job` (starts a job and reads its output), `onmail`. |
 
+## Try it locally
+
+```bash
+altengine dev                                  # in one terminal
+altengine dev deploy ./altengine.json          # in this folder
+```
+
+The emulator prints each instance's address. Mail to the `hello` name is injected with
+`POST /v1/mailbox/hello-world-mail/inject?to=hello`, and the container service runs on your own
+Docker.
+
 ## Publish it
 
 1. Change anything under `app/`, then run `node build.mjs`. It writes `altengine.json` with every
