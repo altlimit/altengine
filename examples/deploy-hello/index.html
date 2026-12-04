@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hello, world: a Deploy to AltEngine sample</title>
+  <style>
+    :root { color-scheme: light dark; --fg: #1d1f27; --muted: #5a6072; --bg: #f7f7fa; --card: #fff; --line: #dcdfe8; --accent: #4338ca; --on-accent: #fff; }
+    @media (prefers-color-scheme: dark) { :root { --fg: #e8e9ef; --muted: #a4a9ba; --bg: #14151b; --card: #1d1f27; --line: #33364a; --accent: #a5b4fc; --on-accent: #14151b; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 16px/1.55 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+    main { max-width: 680px; margin: 0 auto; padding: 40px 18px 56px; }
+    h1 { font-size: 2rem; margin: 0 0 8px; }
+    p { margin: 8px 0; overflow-wrap: anywhere; }
+    .muted { color: var(--muted); }
+    ul { padding-left: 1.2em; }
+    li { margin: 4px 0; }
+    .deploy { display: inline-block; margin: 18px 0 8px; padding: 11px 20px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 650; text-decoration: none; }
+    .deploy:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+    a { color: var(--accent); }
+    code { font-size: 0.92em; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Hello, world</h1>
+  <p>A sample app you can deploy into your AltEngine organization with one click. It creates:</p>
+  <ul>
+    <li>a <strong>static site</strong> that says hello and shows the rest of the app working;</li>
+    <li>a <strong>mailbox</strong> with a <code>hello</code> address, whose mail goes to a function that replies “Hello, world!”;</li>
+    <li>a <strong>container service</strong> that answers “Hello, world” over HTTP, and sleeps when idle;</li>
+    <li>a <strong>container job</strong> the page can start, which prints a greeting and exits;</li>
+    <li>the <strong>functions</strong> that connect them.</li>
+  </ul>
+  <a id="deploy" class="deploy" href="https://console.altengine.net/deploy">Deploy to AltEngine</a>
+  <p class="muted">The deploy page shows everything it will create, including the mailbox address and what the container could cost, before anything is made. The manifest is <a id="manifest" href="altengine.json">altengine.json</a>.</p>
+</main>
+<script>
+  const manifest = new URL("altengine.json", location.href).href;
+  document.getElementById("deploy").href = "https://console.altengine.net/deploy?manifest=" + encodeURIComponent(manifest);
+</script>
+</body>
+</html>

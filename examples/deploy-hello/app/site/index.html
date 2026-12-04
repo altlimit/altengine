@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hello, world</title>
+  <style>
+    :root { color-scheme: light dark; --fg: #1d1f27; --muted: #5a6072; --bg: #f7f7fa; --card: #fff; --line: #dcdfe8; --accent: #4338ca; }
+    @media (prefers-color-scheme: dark) { :root { --fg: #e8e9ef; --muted: #a4a9ba; --bg: #14151b; --card: #1d1f27; --line: #33364a; --accent: #a5b4fc; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+    main { max-width: 680px; margin: 0 auto; padding: 32px 18px 48px; }
+    h1 { font-size: 2.2rem; margin: 0 0 4px; }
+    .lede { color: var(--muted); margin: 0 0 24px; }
+    section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-top: 14px; }
+    h2 { font-size: 1.05rem; margin: 0 0 6px; }
+    p { margin: 6px 0; overflow-wrap: anywhere; }
+    a { color: var(--accent); }
+    pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; }
+    button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--bg); cursor: pointer; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    button:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .muted { color: var(--muted); }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Hello, world</h1>
+  <p class="lede">This page is a static site. Below, the rest of the app answers live: a mailbox, a container service and a container job.</p>
+
+  <section aria-labelledby="mail-h">
+    <h2 id="mail-h">Mailbox</h2>
+    <p id="mail">Looking up the address…</p>
+  </section>
+
+  <section aria-labelledby="svc-h">
+    <h2 id="svc-h">Container service</h2>
+    <p class="muted">A small HTTP server in a container. It sleeps when idle, so the first visit wakes it.</p>
+    <pre id="svc" aria-live="polite">Asking it…</pre>
+  </section>
+
+  <section aria-labelledby="job-h">
+    <h2 id="job-h">Container job</h2>
+    <p class="muted">A one-off container that prints a line and exits.</p>
+    <button id="run" type="button" disabled>Run the job</button>
+    <pre id="job" aria-live="polite" hidden></pre>
+  </section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function main() {
+    const cfg = await fetch("/altengine.json").then((r) => r.json());
+    const fn = (name, init) => fetch(cfg.instances.fns.url + name, init);
+
+    fn("info").then((r) => r.json()).then(({ addresses }) => {
+      const addr = addresses[0];
+      const p = $("mail");
+      p.textContent = "";
+      if (!addr) { p.textContent = "No address is registered yet."; return; }
+      p.append("Email ");
+      const a = document.createElement("a");
+      a.href = "mailto:" + addr;
+      a.textContent = addr;
+      p.append(a, " and a function replies “Hello, world!”.");
+    }).catch(() => { $("mail").textContent = "Could not read the mailbox."; });
+
+    (async () => {
+      for (let i = 0; i < 40; i++) {
+        const r = await fn("container").catch(() => null);
+        if (r && r.ok) { $("svc").textContent = await r.text(); return; }
+        $("svc").textContent = "Starting the container… (" + (r ? r.status : "no answer") + ")";
+        await wait(Math.max(3, Number(r && r.headers.get("retry-after")) || 0) * 1000);
+      }
+      $("svc").textContent = "The container did not start. Reload to try again.";
+    })();
+
+    $("run").disabled = false;
+    $("run").addEventListener("click", async () => {
+      const out = $("job");
+      $("run").disabled = true;
+      out.hidden = false;
+      out.textContent = "Starting…";
+      try {
+        const started = await fn("job", { method: "POST" }).then((r) => r.json());
+        if (!started.job) throw new Error(started.error?.message ?? "the job did not start");
+        for (let i = 0; i < 60; i++) {
+          const { job, lines } = await fn("job?id=" + encodeURIComponent(started.job.id)).then((r) => r.json());
+          const text = lines.map((l) => l.message).join("\n");
+          out.textContent = "Status: " + job.status + (text ? "\n\n" + text : "");
+          if (job.status !== "running" && job.status !== "queued" && (text || i > 10)) break;
+          await wait(2000);
+        }
+      } catch (e) {
+        out.textContent = "Could not run the job: " + e.message;
+      } finally {
+        $("run").disabled = false;
+      }
+    });
+  }
+  main().catch((e) => { $("mail").textContent = "Could not load this app's settings: " + e.message; });
+</script>
+</body>
+</html>

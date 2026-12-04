@@ -14,6 +14,7 @@ Developer tooling and SDKs for [altengine](https://console.altengine.net) — ma
 | [`python/`](python/) | Python SDK (sync + async, `httpx`/`websockets`) | `pip install altengine` · [PyPI](https://pypi.org/project/altengine/) |
 | [`php/`](php/) | PHP SDK (Guzzle; channel tokens/publish, no WS) | `composer require altlimit/altengine` · [Packagist](https://packagist.org/packages/altlimit/altengine) |
 | [`conformance/`](conformance/) | Cross-SDK conformance scenarios + shared fixtures | — |
+| [`examples/`](examples/) | Sample apps, such as a one-click [Deploy to AltEngine](examples/deploy-hello/) app | — |
 
 What each SDK covers today (✓ = a client for that service; functions and static sites are
 deployed with the CLI and called over plain HTTP):

@@ -1,0 +1,123 @@
+{
+  "altengine": 2,
+  "name": "hello-world",
+  "title": "Hello, world",
+  "version": "1.0.0",
+  "description": "A static page, a mailbox that answers, a container service and a container job, each saying hello.",
+  "instances": {
+    "site": {
+      "service": "static",
+      "site": {
+        "base": "./app/site/",
+        "files": {
+          "/index.html": {
+            "hash": "7b5ece713d80026edc1bb0458eba11e0bcbd97b2e047b9afd7a8273ebe18cbb6",
+            "size": 4830
+          }
+        }
+      },
+      "runtimeConfig": {
+        "path": "/altengine.json",
+        "expose": [
+          "fns"
+        ]
+      }
+    },
+    "fns": {
+      "service": "functions",
+      "env": {
+        "MAILBOX": "${mail}",
+        "CONTAINER": "${web}"
+      },
+      "config": {
+        "corsOrigins": [
+          "${site:origin}"
+        ]
+      },
+      "functions": {
+        "info": {
+          "module": {
+            "url": "./app/fns/info.mjs",
+            "sha256": "c8456e78974d264d545f4ecc2363c210ac08e1af0acf2d55336fa9fc0083d8ae"
+          },
+          "grants": {
+            "mailbox:${mail}": "read"
+          }
+        },
+        "onmail": {
+          "module": {
+            "url": "./app/fns/onmail.mjs",
+            "sha256": "65691e716c7ab97935f30e28b0838075c1b45342f800a10ce8752c292291caf3"
+          },
+          "grants": {
+            "mailbox:${mail}": "write"
+          }
+        },
+        "container": {
+          "module": {
+            "url": "./app/fns/container.mjs",
+            "sha256": "d21aa674a28acb8475934b1011db4e6fb33b92cb21293f923eda8cb5cc292805"
+          },
+          "grants": {
+            "container:${web}": "write"
+          }
+        },
+        "job": {
+          "module": {
+            "url": "./app/fns/job.mjs",
+            "sha256": "5a8867ac3b30ca704a6e23cecd8fbf3bbb9041efe355757ea3deb4784130c0cd"
+          },
+          "grants": {
+            "container:${web}": "write"
+          }
+        }
+      }
+    },
+    "mail": {
+      "service": "mailbox",
+      "addresses": [
+        "hello"
+      ],
+      "initialConfig": {
+        "settings": {
+          "acceptMode": "registered",
+          "sendMode": "reply",
+          "retentionDays": 7
+        },
+        "routes": [
+          {
+            "match": {
+              "to": "hello"
+            },
+            "do": [
+              {
+                "function": "${fns}/onmail"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "web": {
+      "service": "container",
+      "config": {
+        "maxConcurrent": 1
+      },
+      "services": {
+        "hello": {
+          "image": "hashicorp/http-echo@sha256:fcb75f691c8b0414d670ae570240cbf95502cc18a9ba57e982ecac589760a186",
+          "cmd": [
+            "-listen=:8080",
+            "-text=Hello, world from a container service"
+          ],
+          "port": 8080,
+          "size": "small",
+          "sleep": "idle"
+        }
+      },
+      "jobImages": [
+        "busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
+      ]
+    }
+  }
+}
