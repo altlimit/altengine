@@ -5,26 +5,6 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
 
 ## Unreleased
 
-### CLI
-
-- `altengine dev deploy` reads version 2 manifests (`"altengine": 2`): a mailbox is created with
-  its names, file store, settings and routes, once; a container instance may declare job images
-  (`jobImages`); a function may be granted a mailbox. Version 1 and 2 manifests may declare a
-  container instance's services, with their secrets (`--secret <key>/NAME=value`).
-- A new local mailbox starts with `keepRaw: false` and `keepAttachments: true`, as hosted.
-- The emulator holds functions to the hosted limits: a request and a response of at most 32 MB
-  each (`413` before the run; `500 RESPONSE_TOO_LARGE`), a request body without a
-  `Content-Length` of at most 1 MB (`411 LENGTH_REQUIRED`), 60 seconds to answer (`504
-  DEADLINE_EXCEEDED`, was 30 s and a `500`), and no WebSocket (`400 UNSUPPORTED`).
-- A binding call that fails throws an `Error` that carries `code` and `status`, as hosted.
-- Datastore get, query and aggregate check `consistency` (`strong` or `eventual`) and
-  `max_stale_ms` (0 to 60000), in the body or the query string, and answer `400
-  INVALID_ARGUMENT` for any other value, as hosted. Locally every read is strong, so a valid
-  value changes nothing.
-- MCP `create_instance` takes `storageClass` (Search and Datastore) and `slug` (mailbox), as
-  hosted. A mailbox's address is its instance name locally, so a `slug` must equal the name; a
-  different one is refused, naming the instance name to use instead.
-
 ### SDKs
 
 - JS: a container `Service` has `rollout` (`{ replaced, total, failed }` while a new version
@@ -64,6 +44,28 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
   `protocols`), not in the URL; a token response with only `ws_url` is still opened as before.
   An explicit `url` / `URL` option now sends the token as a subprotocol too. The token response
   types gain `ws_endpoint` and `protocols`; `ws_url` is deprecated.
+
+## v0.2.44 — 2026-12-06
+
+### CLI
+
+- `altengine dev deploy` reads version 2 manifests (`"altengine": 2`): a mailbox is created with
+  its names, file store, settings and routes, once; a container instance may declare job images
+  (`jobImages`); a function may be granted a mailbox. Version 1 and 2 manifests may declare a
+  container instance's services, with their secrets (`--secret <key>/NAME=value`).
+- A new local mailbox starts with `keepRaw: false` and `keepAttachments: true`, as hosted.
+- The emulator holds functions to the hosted limits: a request and a response of at most 32 MB
+  each (`413` before the run; `500 RESPONSE_TOO_LARGE`), a request body without a
+  `Content-Length` of at most 1 MB (`411 LENGTH_REQUIRED`), 60 seconds to answer (`504
+  DEADLINE_EXCEEDED`, was 30 s and a `500`), and no WebSocket (`400 UNSUPPORTED`).
+- A binding call that fails throws an `Error` that carries `code` and `status`, as hosted.
+- Datastore get, query and aggregate check `consistency` (`strong` or `eventual`) and
+  `max_stale_ms` (0 to 60000), in the body or the query string, and answer `400
+  INVALID_ARGUMENT` for any other value, as hosted. Locally every read is strong, so a valid
+  value changes nothing.
+- MCP `create_instance` takes `storageClass` (Search and Datastore) and `slug` (mailbox), as
+  hosted. A mailbox's address is its instance name locally, so a `slug` must equal the name; a
+  different one is refused, naming the instance name to use instead.
 
 ## v0.2.43 — 2026-12-02
 
