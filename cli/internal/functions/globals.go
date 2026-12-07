@@ -6,7 +6,8 @@
 // must reach outside — fetch, console, crypto, the service bindings — are Go.
 //
 // This is a SUBSET, and the omissions are deliberate: no streaming bodies, no WebSocket
-// upgrade, no Cache API. A function relying on those needs a real deploy to test.
+// upgrade. A function relying on those needs a real deploy to test. No Cache API either,
+// and that one matches a deploy: a deployed function has none.
 
 package functions
 
