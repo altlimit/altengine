@@ -17,6 +17,13 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
   `Content-Length` of at most 1 MB (`411 LENGTH_REQUIRED`), 60 seconds to answer (`504
   DEADLINE_EXCEEDED`, was 30 s and a `500`), and no WebSocket (`400 UNSUPPORTED`).
 - A binding call that fails throws an `Error` that carries `code` and `status`, as hosted.
+- Datastore get, query and aggregate check `consistency` (`strong` or `eventual`) and
+  `max_stale_ms` (0 to 60000), in the body or the query string, and answer `400
+  INVALID_ARGUMENT` for any other value, as hosted. Locally every read is strong, so a valid
+  value changes nothing.
+- MCP `create_instance` takes `storageClass` (Search and Datastore) and `slug` (mailbox), as
+  hosted. A mailbox's address is its instance name locally, so a `slug` must equal the name; a
+  different one is refused, naming the instance name to use instead.
 
 ### SDKs
 

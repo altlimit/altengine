@@ -709,6 +709,11 @@ on localhost), CSRF, the plan-level rate-limit ceilings (an instance's own `rate
 fan-out (single-process hub). The index-served guard matches the hosted service on field coverage
 but is lenient on sort *direction*.
 
+**Large Capacity** Search and Datastore (`storageClass: "large"`, and its US/EU/APAC regions) are
+hosted only: locally there is one kind of storage, so `storageClass` is checked and otherwise has no
+effect. Datastore reads are always strong here; `consistency: "eventual"` and `max_stale_ms` are
+checked as hosted and change nothing.
+
 **Tasks** run in the emulator process: a task is delivered within about a second of falling
 due, a delivery a restart interrupts is retried once its lease runs out, and a trigger that cannot
 be enqueued is logged to the terminal rather than raised as a console notice.

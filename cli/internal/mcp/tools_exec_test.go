@@ -493,6 +493,45 @@ func TestCreateInstanceRegion(t *testing.T) {
 	runTool(t, h, "patch_instance_config", map[string]any{"service": "datastore", "instance": "db", "changes": map[string]any{"region": "weur"}})
 }
 
+// storageClass and slug are refused where hosted refuses them. A valid storageClass creates the
+// instance (locally there is one kind of storage); a mailbox slug must be the instance's name,
+// because locally that is its address, and a different one is refused rather than ignored.
+func TestCreateInstanceStorageClassAndSlug(t *testing.T) {
+	h := newLiveHandler(t)
+
+	if out := runTool(t, h, "create_instance", map[string]any{"service": "datastore", "name": "big", "storageClass": "large"}); out["name"] != "big" {
+		t.Fatalf("datastore large = %v", out)
+	}
+	runTool(t, h, "create_instance", map[string]any{"service": "search", "name": "docs", "storageClass": "standard"})
+	for _, c := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"service": "datastore", "name": "huge", "storageClass": "huge"}, "'standard' or 'large'"},
+		{map[string]any{"service": "blob", "name": "files", "storageClass": "large"}, "only supported for Search and Datastore"},
+		{map[string]any{"service": "auth", "name": "users", "slug": "users"}, "only be chosen at creation for a mailbox"},
+		{map[string]any{"service": "mailbox", "name": "inbox", "slug": "-x"}, "3–32 characters"},
+		{map[string]any{"service": "mailbox", "name": "inbox", "slug": "support"}, "name the instance 'support'"},
+	} {
+		text, isErr := toolText(t, h, "create_instance", c.args)
+		if !isErr || !strings.Contains(text, c.want) {
+			t.Errorf("%v -> %q (isErr %v), want an error naming %q", c.args, text, isErr, c.want)
+		}
+	}
+	// Nothing was created by a refused call.
+	if text, isErr := toolText(t, h, "get_instance_config", map[string]any{"service": "mailbox", "instance": "inbox"}); !isErr {
+		t.Fatalf("a refused create left an instance behind: %s", text)
+	}
+
+	out := runTool(t, h, "create_instance", map[string]any{"service": "mailbox", "name": "support", "slug": "Support"})
+	if out["slug"] != "support" {
+		t.Fatalf("mailbox create = %v, want slug 'support'", out)
+	}
+	if out := runTool(t, h, "create_instance", map[string]any{"service": "mailbox", "name": "orders"}); out["slug"] != "orders" {
+		t.Fatalf("mailbox create without a slug = %v", out)
+	}
+}
+
 // The six tools that closed the see-but-cannot-reach gaps. Registered is not the same as
 // working: the parity test only checks NAMES, and a tool whose path or body is wrong passes it
 // while failing every real call. So each one is actually executed against a live data plane.

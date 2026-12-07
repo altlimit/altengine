@@ -294,6 +294,38 @@ func serviceArg(args map[string]any) (string, error) {
 
 // --- the registry --------------------------------------------------------
 
+// checkCreateExtras holds create_instance's storageClass and slug to what hosted accepts, so a
+// call refused there is refused here. A mailbox slug other than the instance name is refused
+// rather than ignored: the emulator addresses a mailbox by its name, and handing back a
+// different address than the one asked for would look like it had worked.
+func checkCreateExtras(service, name string, args map[string]any) error {
+	if v, ok := args["storageClass"]; ok && v != nil {
+		sc, _ := v.(string)
+		if sc != "standard" && sc != "large" {
+			return fmt.Errorf("storageClass must be 'standard' or 'large'")
+		}
+		if service != "datastore" && service != "search" {
+			return fmt.Errorf("storageClass is only supported for Search and Datastore")
+		}
+	}
+	v, ok := args["slug"]
+	if !ok || v == nil || v == "" {
+		return nil
+	}
+	if service != "mailbox" {
+		return fmt.Errorf("slug can only be chosen at creation for a mailbox")
+	}
+	s, _ := v.(string)
+	slug := strings.ToLower(strings.TrimSpace(s))
+	if !mailbox.ValidSlug(slug) {
+		return fmt.Errorf("slug must be 3–32 characters of lowercase letters, numbers or hyphens, and may not start or end with a hyphen")
+	}
+	if slug != name {
+		return fmt.Errorf("locally a mailbox's address is its instance name, so slug must be '%s' or omitted — or name the instance '%s'", name, slug)
+	}
+	return nil
+}
+
 var registry = map[string]tool{}
 
 func register(ts ...tool) {
@@ -390,6 +422,15 @@ func init() {
 					"type": "string", "enum": common.Regions,
 					"description": "auth, blob, container, mailbox and tasks only: where the instance's data (container: its job watcher) is stored. CANNOT be changed later. Default 'auto' (near first use). Other services set region with patch_instance_config.",
 				},
+				"storageClass": map[string]any{
+					"type": "string", "enum": []string{"standard", "large"},
+					"description": "Search or Datastore capacity at creation. Hosted only: locally both are the same storage, so this is checked and otherwise has no effect.",
+				},
+				"slug": map[string]any{
+					"type": "string",
+					"description": "mailbox only: the address name — the mailbox receives at <slug>@<domain> and <slug>.<anything>@<domain>. 3–32 lowercase letters, digits or hyphens. " +
+						"Locally a mailbox's address is its instance name, so a slug here must equal the name.",
+				},
 			},
 			annotations: writes,
 			run: func(h *Handler, _ *http.Request, args map[string]any) (any, error) {
@@ -401,11 +442,21 @@ func init() {
 				if name == "" {
 					return nil, fmt.Errorf("name is required")
 				}
+				if err := checkCreateExtras(service, name, args); err != nil {
+					return nil, err
+				}
 				in, err := h.reg.CreatePlaced(service, name, args["region"])
 				if err != nil {
 					return nil, err
 				}
 				out := map[string]any{"service": service, "id": in.ID, "name": in.Name, "created_at": in.CreatedAt}
+				if service == "mailbox" {
+					if slug := mailbox.SlugOf(in.Name); slug != "" {
+						out["slug"] = slug
+					} else {
+						out["slug"] = nil
+					}
+				}
 				if control.RegionAtCreate(service) {
 					region, _ := args["region"].(string)
 					if region == "" {

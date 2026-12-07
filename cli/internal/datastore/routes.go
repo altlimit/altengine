@@ -266,7 +266,7 @@ func (h *Handler) batchGet(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
 		Keys []any `json:"keys"`
 	}
-	if err := common.ReadJSON(r, &body); err != nil {
+	if err := readShapedForRead(r, &body, nil); err != nil {
 		return err
 	}
 	collection := r.PathValue("collection")
@@ -373,7 +373,7 @@ func (h *Handler) query(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var req QueryRequest
-	if err := common.ReadShaped(r, &req, ValidateQueryRequest); err != nil {
+	if err := readShapedForRead(r, &req, ValidateQueryRequest); err != nil {
 		return err
 	}
 	collection := r.PathValue("collection")
@@ -418,7 +418,7 @@ func (h *Handler) aggregate(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var req AggregateRequest
-	if err := common.ReadShaped(r, &req, ValidateAggregateRequest); err != nil {
+	if err := readShapedForRead(r, &req, ValidateAggregateRequest); err != nil {
 		return err
 	}
 	collection := r.PathValue("collection")
