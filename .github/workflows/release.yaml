@@ -1,9 +1,10 @@
 # Release the altengine CLI (local emulator) as raw per-platform binaries, the same
 # way altlimit/sitegen releases — installable with `alt install altlimit/altengine`.
 #
-# A release is cut deliberately, never by an ordinary push:
-#   - push a tag:  git tag v0.3.0 && git push origin v0.3.0
-#   - or run this workflow from the Actions tab with a version (e.g. 0.3.0); it creates the
+# A release is cut automatically on pushes to `main` touching `cli/**` (versioned
+# `0.3.<github.run_number>`), or explicitly via:
+#   - push a tag:  git tag v0.4.0 && git push origin v0.4.0
+#   - or run this workflow from the Actions tab with a version (e.g. 0.4.0); it creates the
 #     v<version> tag on the commit it ran from.
 #
 # Every binary and checksums.txt gets a signed build-provenance attestation. Verify a download
@@ -13,20 +14,25 @@
 # arm64, built from cli/Dockerfile), for docker compose. It is tagged <version>, and a release
 # that is not a prerelease is also tagged <major>.<minor> and latest. It is attested too:
 #   gh attestation verify oci://ghcr.io/altlimit/altengine:latest --repo altlimit/altengine
-# It runs here rather than in its own tag-triggered workflow because a manual run creates its
-# tag with GITHUB_TOKEN, and a push made with that token does not trigger other workflows.
+# It runs here rather than in its own tag-triggered workflow because a push/manual run creates
+# its tag with GITHUB_TOKEN, and a push made with that token does not trigger other workflows.
 #
 # Actions are pinned by commit SHA; the comment names the release each SHA is.
 name: Release CLI
 
 on:
   push:
+    branches:
+      - "main"
+    paths:
+      - "cli/**"
+      - ".github/workflows/release.yaml"
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release, without the v (e.g. 0.3.0)"
+        description: "Version to release, without the v (e.g. 0.4.0)"
         required: true
         type: string
 
@@ -66,8 +72,10 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             VERSION="${INPUT_VERSION#v}"
-          else
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="0.3.${GITHUB_RUN_NUMBER}"
           fi
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
             echo "::error::'$VERSION' is not a semantic version (expected e.g. 0.3.0)"
