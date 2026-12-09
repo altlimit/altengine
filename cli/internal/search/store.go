@@ -260,6 +260,7 @@ func (s *Store) createTables(id int64) error {
 	p := fmt.Sprintf("ix%d", id)
 	stmts := []string{
 		fmt.Sprintf(`CREATE TABLE %s_docs (doc_id TEXT PRIMARY KEY, rank INTEGER NOT NULL, lang TEXT, body TEXT NOT NULL)`, p),
+		fmt.Sprintf(`CREATE INDEX %s_docs_rank ON %s_docs(rank DESC, doc_id)`, p, p),
 		fmt.Sprintf(`CREATE TABLE %s_fields (doc_id TEXT, name TEXT, type TEXT, text_lc TEXT, num_val REAL, lat REAL, lng REAL)`, p),
 		fmt.Sprintf(`CREATE INDEX %s_fields_dn ON %s_fields(name, type)`, p, p),
 		fmt.Sprintf(`CREATE INDEX %s_fields_doc ON %s_fields(doc_id)`, p, p),

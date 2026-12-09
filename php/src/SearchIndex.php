@@ -81,13 +81,19 @@ class SearchIndex
     {
         unset($options['offset'], $options['cursor']);
         $cursor = null;
+        $seen = [];
         do {
             $page = $this->search($query, $cursor === null ? $options : [...$options, 'cursor' => $cursor]);
             foreach ($page['results'] as $hit) {
                 yield $hit;
             }
-            $cursor = $page['cursor'] ?? null;
-        } while ($cursor);
+            $next = $page['cursor'] ?? null;
+            if ($next === null || $next === '' || $next === $cursor || isset($seen[$next]) || empty($page['results'])) {
+                return;
+            }
+            $seen[$next] = true;
+            $cursor = $next;
+        } while (true);
     }
 
     /** One page of documents in id order (keyset pagination via start_id). */

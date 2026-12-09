@@ -457,10 +457,12 @@ func (i *SearchIndex) Search(ctx context.Context, req SearchRequest) (*SearchRes
 }
 
 // SearchAll iterates every hit across cursor pages. Iteration stops at the
-// first error, yielded as the second value.
+// first error (yielded as the second value), when no cursor is returned, or if
+// a server repeats a cursor without advancing.
 func (i *SearchIndex) SearchAll(ctx context.Context, req SearchRequest) iter.Seq2[*SearchHit, error] {
 	return func(yield func(*SearchHit, error) bool) {
 		req.Offset = 0
+		seen := map[string]bool{}
 		for {
 			page, err := i.Search(ctx, req)
 			if err != nil {
@@ -472,9 +474,10 @@ func (i *SearchIndex) SearchAll(ctx context.Context, req SearchRequest) iter.Seq
 					return
 				}
 			}
-			if page.Cursor == "" {
+			if page.Cursor == "" || page.Cursor == req.Cursor || seen[page.Cursor] || len(page.Results) == 0 {
 				return
 			}
+			seen[page.Cursor] = true
 			req.Cursor = page.Cursor
 		}
 	}

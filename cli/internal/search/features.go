@@ -195,19 +195,27 @@ func planCollapse(req *SearchRequest, schema map[string]map[string]bool) (*colla
 // value. Documents lacking the field each become their own group (a 'd'||doc_id partition
 // key, disjoint from the 'v'||value keys). total_hits and facets are computed separately
 // and stay UNCOLLAPSED — collapse only reshapes the page.
-func (ix *Index) collapseQuery(matchedSQL string, matchedArgs []any, plan *collapsePlan, limit, offset int) (string, []any) {
+func (ix *Index) collapseQuery(matchedSQL string, matchedArgs []any, plan *collapsePlan, sortLimit, limit, offset int, after *keysetAfter) (string, []any) {
 	p := ix.prefix
 	cand := fmt.Sprintf(`SELECT d.doc_id, d.rank, d.body FROM %s_docs d JOIN (%s) m ON m.doc_id=d.doc_id ORDER BY d.rank DESC LIMIT %d`,
-		p, matchedSQL, collapseSortLimit)
+		p, matchedSQL, sortLimit)
 	gv := fmt.Sprintf(`SELECT doc_id, MIN(%s) AS gval FROM %s_fields WHERE name=? AND %s GROUP BY doc_id`,
 		plan.valCol, p, plan.typeClause)
+	args := append(append([]any{}, matchedArgs...), plan.field)
+	cursorCond := ""
+	offsetClause := fmt.Sprintf(" OFFSET %d", offset)
+	if after != nil {
+		lastRank := after.k[0].(int64)
+		cursorCond = " AND (rank < ? OR (rank = ? AND doc_id > ?))"
+		args = append(args, lastRank, lastRank, after.id)
+		offsetClause = ""
+	}
 	sql := fmt.Sprintf(`WITH cand AS (%s), g AS (
 		SELECT c.doc_id, c.rank, c.body,
 			ROW_NUMBER() OVER (PARTITION BY CASE WHEN gv.doc_id IS NULL THEN 'd'||c.doc_id ELSE 'v'||gv.gval END
 				ORDER BY c.rank DESC, c.doc_id ASC) AS rn
 		FROM cand c LEFT JOIN (%s) gv ON gv.doc_id=c.doc_id)
-	SELECT doc_id, rank, body FROM g WHERE rn <= %d ORDER BY rank DESC, doc_id ASC LIMIT %d OFFSET %d`,
-		cand, gv, plan.perGroup, limit+1, offset)
-	args := append(append([]any{}, matchedArgs...), plan.field)
+	SELECT doc_id, rank, body FROM g WHERE rn <= %d%s ORDER BY rank DESC, doc_id ASC LIMIT %d%s`,
+		cand, gv, plan.perGroup, cursorCond, limit+1, offsetClause)
 	return sql, args
 }

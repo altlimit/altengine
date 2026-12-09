@@ -1,11 +1,11 @@
 package search
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -56,6 +56,7 @@ type SearchRequest struct {
 	IDsOnly           bool         `json:"ids_only"`
 	ReturnedFields    []string     `json:"returned_fields"`
 	Sort              []SortSpec   `json:"sort"`
+	SortLimit         int          `json:"sort_limit"`
 	Scorer            string       `json:"scorer"`
 	FacetDiscover     int          `json:"facet_discover"`
 	FacetValueLimit   int          `json:"facet_value_limit"`
@@ -205,7 +206,8 @@ func (s *Store) Search(indexName string, req SearchRequest) (*SearchResponse, er
 		exact = false
 	}
 
-	// Pagination.
+	// Pagination: `offset` stays capped at 1000 (App Engine parity), while `cursor`
+	// uses v2 keyset pagination with no depth cap.
 	limit := 20
 	if req.Limit != nil {
 		if *req.Limit < 0 {
@@ -213,124 +215,202 @@ func (s *Store) Search(indexName string, req SearchRequest) (*SearchResponse, er
 		}
 		limit = min(*req.Limit, 1000)
 	}
-	offset := req.Offset
+	sortLimit := clamp(req.SortLimit, collapseSortLimit, 10000)
+
+	var (
+		hasCursor bool
+		decoded   *decodedCursor
+		pos       int
+		prevAfter *keysetAfter
+	)
 	if req.Cursor != "" {
-		if o, ok := decodeSearchCursor(req.Cursor); ok {
-			offset = o
+		var err error
+		decoded, err = decodeSearchCursor(req.Cursor)
+		if err != nil {
+			return nil, err
 		}
-	}
-	if offset < 0 {
-		offset = 0
-	}
-	if offset > 1000 {
-		offset = 1000
-	}
-
-	// With pins, fetch the natural rows from position 0 through the end of the requested
-	// window (plus room for the pins) so the splice below can place pins at their ABSOLUTE
-	// positions before the offset/limit window is cut.
-	fetchLimit, fetchOffset := limit, offset
-	if len(applied.Pins) > 0 {
-		fetchLimit = offset + limit + len(applied.Pins)
-		fetchOffset = 0
-	}
-
-	// Page query: either the group-by-value collapse window, or the normal rank/sort page.
-	var mainSQL string
-	var args []any
-	if collapse != nil {
-		mainSQL, args = ix.collapseQuery(matchedSQL, matchedArgs, collapse, fetchLimit, fetchOffset)
+		hasCursor = true
 	} else {
-		orderBy, sortJoins, sortArgs, err := ix.buildSort(req.Sort)
+		pos = req.Offset
+		if pos < 0 {
+			pos = 0
+		}
+		if pos > 1000 {
+			pos = 1000
+		}
+	}
+
+	// Resolve effective sort plan (and validate sort defaults even when limit == 0).
+	var sp *sortPlan
+	if collapse != nil {
+		sp = &sortPlan{
+			effKeys: []effSortKey{{kind: sortKindRank, desc: true}},
+		}
+	} else {
+		var err error
+		sp, err = ix.buildSortPlan(req.Sort)
 		if err != nil {
 			return nil, err
 		}
-		mainSQL = fmt.Sprintf(`SELECT d.doc_id, d.rank, d.body FROM %s_docs d
-			JOIN (%s) m ON m.doc_id = d.doc_id
-			%s
-			ORDER BY %s
-			LIMIT %d OFFSET %d`,
-			ix.prefix, matchedSQL, sortJoins, orderBy, fetchLimit+1, fetchOffset)
-		args = append(append([]any{}, matchedArgs...), sortArgs...)
 	}
 
-	// `limit: 0` asks for counts and facets only, as hosted: no page query runs. The sort
-	// was still resolved above, so a bad sort default is a 400 either way.
-	var results []SearchResult
-	hasMore := false
-	if limit > 0 {
-		rows, err := s.db.Query(mainSQL, args...)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		n := 0
-		for rows.Next() {
-			n++
-			if n > fetchLimit {
-				hasMore = true
-				break
-			}
-			var id, body string
-			var rank int64
-			if err := rows.Scan(&id, &rank, &body); err != nil {
-				return nil, err
-			}
-			res := SearchResult{ID: id, Rank: rank}
-			if !req.IDsOnly {
-				var d Document
-				json.Unmarshal([]byte(body), &d)
-				if len(req.ReturnedFields) > 0 {
-					d = projectFields(d, req.ReturnedFields)
-				}
-				res.Document = &d
-			}
-			results = append(results, res)
-		}
-		rows.Close()
-	}
-	if results == nil {
-		results = []SearchResult{}
-	}
-
-	// Splice pinned documents into their absolute positions, then cut the requested
-	// offset/limit window. Pinned docs are returned whether or not they match; a pin
-	// naming a missing document is skipped. Live pins add to total_hits.
+	// Resolve live pins (if any) before deciding natural pagination state.
+	var (
+		pinResults []SearchResult
+		livePins   []RulePin
+	)
 	if len(applied.Pins) > 0 {
-		pinResults, livePins, err := ix.fetchPinned(s, applied.Pins)
+		var err error
+		pinResults, livePins, err = ix.fetchPinned(s, applied.Pins)
 		if err != nil {
 			return nil, err
+		}
+		// Resolve duplicate pin positions monotonically, matching hosted resolvePositions.
+		nextFree := 0
+		for i := range livePins {
+			if livePins[i].Pos < nextFree {
+				livePins[i].Pos = nextFree
+			}
+			nextFree = livePins[i].Pos + 1
 		}
 		if req.IDsOnly {
 			for i := range pinResults {
 				pinResults[i].Document = nil
 			}
 		}
-		final := results
-		for i, p := range livePins {
-			pos := p.Pos
-			if pos > len(final) {
-				pos = len(final)
-			}
-			final = slices.Insert(final, pos, pinResults[i])
-		}
-		total += len(livePins)
-		end := offset + limit
-		if end > len(final) {
-			end = len(final)
-		}
-		if offset >= len(final) {
-			results = []SearchResult{}
-		} else {
-			results = final[offset:end]
-		}
-		hasMore = hasMore || len(final) > end
 	}
 
+	hasPins := len(applied.Pins) > 0
+	if hasCursor {
+		if hasPins {
+			if decoded.pos == nil {
+				return nil, common.BadRequest("invalid cursor")
+			}
+			pos = *decoded.pos
+			prevAfter = decoded.after
+		} else {
+			if decoded.after == nil {
+				return nil, common.BadRequest("invalid cursor")
+			}
+			prevAfter = decoded.after
+		}
+	}
+	if prevAfter != nil {
+		if err := validateAfterForSort(prevAfter, sp.effKeys); err != nil {
+			return nil, err
+		}
+	}
+
+	// Compute the natural fetch window (taking pinned slots into account when rules pin docs).
+	var (
+		inWindow     []int // indices into livePins / pinResults
+		fetchLimit   = limit
+		fetchOffset  = pos
+		naturalLimit = limit
+	)
+	if hasPins {
+		before := 0
+		for i, p := range livePins {
+			if p.Pos < pos {
+				before++
+			} else if p.Pos < pos+limit {
+				inWindow = append(inWindow, i)
+			}
+		}
+		if hasCursor {
+			fetchOffset = 0
+		} else {
+			fetchOffset = max(0, pos-before)
+			if fetchOffset > 1000 {
+				fetchOffset = 1000
+			}
+		}
+		naturalLimit = max(0, limit-len(inWindow))
+		if limit > 0 {
+			fetchLimit = max(1, naturalLimit)
+		} else {
+			fetchLimit = 0
+		}
+	}
+
+	// `limit: 0` asks for counts and facets only, as hosted: no page query runs.
+	var (
+		naturalRows []SearchResult
+		naturalKeys [][]any
+		naturalMore bool
+	)
+	if fetchLimit > 0 {
+		matchAll := set == nil && len(req.FacetRefinements) == 0 && len(applied.Hide) == 0 && len(applied.Pins) == 0
+		var err error
+		naturalRows, naturalKeys, naturalMore, err = ix.runPageQuery(
+			s, matchedSQL, matchedArgs, matchAll, collapse, sp, sortLimit, fetchLimit, fetchOffset, prevAfter, req,
+		)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var results []SearchResult
 	var cursor *string
-	if hasMore && limit > 0 {
-		c := encodeSearchCursor(offset + limit)
-		cursor = &c
+	if hasPins {
+		total += len(livePins)
+		pinByPos := make(map[int]SearchResult, len(inWindow))
+		for _, idx := range inWindow {
+			pinByPos[livePins[idx].Pos] = pinResults[idx]
+		}
+		results = make([]SearchResult, 0, limit)
+		emitted := make(map[string]bool, len(inWindow))
+		ni := 0
+		for k := pos; k < pos+limit; k++ {
+			if pr, ok := pinByPos[k]; ok {
+				results = append(results, pr)
+				emitted[pr.ID] = true
+				continue
+			}
+			if ni < len(naturalRows) {
+				results = append(results, naturalRows[ni])
+				ni++
+				continue
+			}
+			break
+		}
+		for _, idx := range inWindow {
+			pr := pinResults[idx]
+			if !emitted[pr.ID] {
+				results = append(results, pr)
+			}
+		}
+		var nextPin *RulePin
+		for i := range livePins {
+			if livePins[i].Pos >= pos+limit {
+				nextPin = &livePins[i]
+				break
+			}
+		}
+		morePins := nextPin != nil
+		moreNatural := ni < len(naturalRows) || naturalMore
+		if limit > 0 && (moreNatural || morePins) {
+			lastAfter := prevAfter
+			if ni > 0 {
+				lastAfter = &keysetAfter{k: naturalKeys[ni-1], id: naturalRows[ni-1].ID}
+			}
+			nextPos := pos + len(results)
+			if !moreNatural && nextPin.Pos > nextPos {
+				nextPos = nextPin.Pos
+			}
+			c := encodeKeysetCursor(lastAfter, &nextPos)
+			cursor = &c
+		}
+	} else {
+		results = naturalRows
+		if results == nil {
+			results = []SearchResult{}
+		}
+		if naturalMore && limit > 0 && len(results) > 0 {
+			last := len(results) - 1
+			c := encodeKeysetCursor(&keysetAfter{k: naturalKeys[last], id: results[last].ID}, nil)
+			cursor = &c
+		}
 	}
 
 	// Snippets: highlighted match context for the page's documents. total_hits and the
@@ -404,39 +484,78 @@ func sortDefault(v any) (any, error) {
 	return nil, common.BadRequest("sort default must be a number or a string")
 }
 
-// buildSort resolves each sort key as hosted: a string default sorts as atom (by the
+type sortKeyKind int
+
+const (
+	sortKindRank sortKeyKind = iota
+	sortKindNumber
+	sortKindAtom
+)
+
+type effSortKey struct {
+	kind sortKeyKind
+	desc bool
+}
+
+type sortPlan struct {
+	effKeys      []effSortKey
+	selectCols   string // projected k0, k1, ...
+	outerOrderBy string
+	directOrder  string
+	joins        string
+	joinArgs     []any
+	selectArgs   []any
+	hasField     bool
+}
+
+// buildSortPlan resolves each sort key as hosted: a string default sorts as atom (by the
 // lowercased value, so atoms order case-insensitively, as they match), a number as
 // numeric; with no default the field's schema decides, numeric unless the field is atom
 // only. A default whose type the field never has is a 400.
-func (ix *Index) buildSort(sorts []SortSpec) (orderBy, joins string, args []any, err error) {
+func (ix *Index) buildSortPlan(sorts []SortSpec) (*sortPlan, error) {
 	if len(sorts) == 0 {
-		return "d.rank DESC, d.doc_id ASC", "", nil, nil
+		return &sortPlan{
+			effKeys:      []effSortKey{{kind: sortKindRank, desc: true}},
+			selectCols:   "d.rank AS k0",
+			outerOrderBy: "k0 DESC, doc_id ASC",
+			directOrder:  "d.rank DESC, d.doc_id ASC",
+		}, nil
 	}
 	var schema map[string]map[string]bool
-	var parts, joinParts []string
-	var joinArgs, orderArgs []any
+	var effKeys []effSortKey
+	var selectParts, directParts, outerParts, joinParts []string
+	var joinArgs, selectArgs []any
+	hasField := false
 	ji := 0
-	for _, s := range sorts {
+	for i, s := range sorts {
 		expr := strings.TrimSpace(s.Expr)
-		dir := "ASC"
+		alias := fmt.Sprintf("k%d", i)
 		switch expr {
 		case "rank", "_rank", "":
-			// rank defaults to descending; desc: false sorts it ascending
-			if s.Desc == nil || *s.Desc {
+			desc := s.Desc == nil || *s.Desc
+			dir := "ASC"
+			if desc {
 				dir = "DESC"
 			}
-			parts = append(parts, "d.rank "+dir)
+			effKeys = append(effKeys, effSortKey{kind: sortKindRank, desc: desc})
+			selectParts = append(selectParts, "d.rank AS "+alias)
+			directParts = append(directParts, "d.rank "+dir)
+			outerParts = append(outerParts, alias+" "+dir)
 		case "_score":
-			// no bm25 in the emulator; fall back to rank
-			parts = append(parts, "d.rank DESC")
+			// no bm25 in the emulator; fall back to rank DESC (matching hosted no-text behavior)
+			effKeys = append(effKeys, effSortKey{kind: sortKindRank, desc: true})
+			selectParts = append(selectParts, "d.rank AS "+alias)
+			directParts = append(directParts, "d.rank DESC")
+			outerParts = append(outerParts, alias+" DESC")
 		default:
+			hasField = true
 			def, err := sortDefault(s.Default)
 			if err != nil {
-				return "", "", nil, err
+				return nil, err
 			}
 			if schema == nil {
 				if schema, err = ix.schemaTypes(); err != nil {
-					return "", "", nil, err
+					return nil, err
 				}
 			}
 			types := schema[expr]
@@ -446,12 +565,12 @@ func (ix *Index) buildSort(sorts []SortSpec) (orderBy, joins string, args []any,
 			switch d := def.(type) {
 			case string:
 				if numeric && !atom {
-					return "", "", nil, common.BadRequest(fmt.Sprintf("sort default for number field '%s' must be a number", expr))
+					return nil, common.BadRequest(fmt.Sprintf("sort default for number field '%s' must be a number", expr))
 				}
 				asAtom, def = true, strings.ToLower(d)
 			case float64:
 				if atom && !numeric {
-					return "", "", nil, common.BadRequest(fmt.Sprintf("sort default for atom field '%s' must be a string", expr))
+					return nil, common.BadRequest(fmt.Sprintf("sort default for atom field '%s' must be a string", expr))
 				}
 			default:
 				asAtom = atom && !numeric
@@ -462,24 +581,232 @@ func (ix *Index) buildSort(sorts []SortSpec) (orderBy, joins string, args []any,
 				}
 			}
 			key := "MIN(num_val) mv FROM %s_fields WHERE name=? AND type IN ('number','date')"
+			kind := sortKindNumber
 			if asAtom {
 				key = "MIN(text_lc) mv FROM %s_fields WHERE name=? AND type='atom'"
+				kind = sortKindAtom
 			}
-			alias := fmt.Sprintf("sf%d", ji)
+			aliasJoin := fmt.Sprintf("sf%d", ji)
 			ji++
 			joinParts = append(joinParts, fmt.Sprintf(
 				`LEFT JOIN (SELECT doc_id, `+key+` GROUP BY doc_id) %s ON %s.doc_id=d.doc_id`,
-				ix.prefix, alias, alias))
+				ix.prefix, aliasJoin, aliasJoin))
 			joinArgs = append(joinArgs, expr)
-			if s.Desc != nil && *s.Desc {
+			desc := s.Desc != nil && *s.Desc
+			dir := "ASC"
+			if desc {
 				dir = "DESC"
 			}
-			parts = append(parts, fmt.Sprintf("COALESCE(%s.mv, ?) %s", alias, dir))
-			orderArgs = append(orderArgs, def)
+			effKeys = append(effKeys, effSortKey{kind: kind, desc: desc})
+			selectParts = append(selectParts, fmt.Sprintf("COALESCE(%s.mv, ?) AS %s", aliasJoin, alias))
+			directParts = append(directParts, fmt.Sprintf("COALESCE(%s.mv, ?) %s", aliasJoin, dir))
+			outerParts = append(outerParts, alias+" "+dir)
+			selectArgs = append(selectArgs, def)
 		}
 	}
-	parts = append(parts, "d.doc_id ASC")
-	return strings.Join(parts, ", "), strings.Join(joinParts, "\n"), append(joinArgs, orderArgs...), nil
+	directParts = append(directParts, "d.doc_id ASC")
+	outerParts = append(outerParts, "doc_id ASC")
+	return &sortPlan{
+		effKeys:      effKeys,
+		selectCols:   strings.Join(selectParts, ", "),
+		outerOrderBy: strings.Join(outerParts, ", "),
+		directOrder:  strings.Join(directParts, ", "),
+		joins:        strings.Join(joinParts, "\n"),
+		joinArgs:     joinArgs,
+		selectArgs:   selectArgs,
+		hasField:     hasField,
+	}, nil
+}
+
+func buildKeysetWhere(effKeys []effSortKey, vals []any, lastID string) (string, []any) {
+	expr := "doc_id > ?"
+	args := []any{lastID}
+	for i := len(effKeys) - 1; i >= 0; i-- {
+		col := fmt.Sprintf("k%d", i)
+		cmp := ">"
+		if effKeys[i].desc {
+			cmp = "<"
+		}
+		expr = fmt.Sprintf("(%s %s ? OR (%s = ? AND %s))", col, cmp, col, expr)
+		args = append([]any{vals[i], vals[i]}, args...)
+	}
+	return expr, args
+}
+
+func (ix *Index) runPageQuery(
+	s *Store,
+	matchedSQL string,
+	matchedArgs []any,
+	matchAll bool,
+	collapse *collapsePlan,
+	sp *sortPlan,
+	sortLimit, limit, offset int,
+	after *keysetAfter,
+	req SearchRequest,
+) ([]SearchResult, [][]any, bool, error) {
+	scanRows := func(query string, args []any, extraKeys int, maxTake int) ([]SearchResult, [][]any, bool, error) {
+		rows, err := s.db.Query(query, args...)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		defer rows.Close()
+		var out []SearchResult
+		var keys [][]any
+		more := false
+		for rows.Next() {
+			if len(out) >= maxTake {
+				more = true
+				break
+			}
+			var id, body string
+			var rank int64
+			dest := make([]any, 3+extraKeys)
+			dest[0], dest[1], dest[2] = &id, &rank, &body
+			rawKeys := make([]any, extraKeys)
+			for i := 0; i < extraKeys; i++ {
+				dest[3+i] = &rawKeys[i]
+			}
+			if err := rows.Scan(dest...); err != nil {
+				return nil, nil, false, err
+			}
+			res := SearchResult{ID: id, Rank: rank}
+			if !req.IDsOnly {
+				var d Document
+				json.Unmarshal([]byte(body), &d)
+				if len(req.ReturnedFields) > 0 {
+					d = projectFields(d, req.ReturnedFields)
+				}
+				res.Document = &d
+			}
+			var k []any
+			if extraKeys > 0 {
+				k = make([]any, extraKeys)
+				for i := 0; i < extraKeys; i++ {
+					switch sp.effKeys[i].kind {
+					case sortKindRank:
+						k[i] = rank
+					case sortKindAtom:
+						switch v := rawKeys[i].(type) {
+						case string:
+							k[i] = v
+						case []byte:
+							k[i] = string(v)
+						default:
+							k[i] = ""
+						}
+					case sortKindNumber:
+						switch v := rawKeys[i].(type) {
+						case float64:
+							k[i] = v
+						case int64:
+							k[i] = float64(v)
+						default:
+							k[i] = float64(0)
+						}
+					}
+				}
+			} else {
+				k = make([]any, len(sp.effKeys))
+				for i := range k {
+					k[i] = rank
+				}
+			}
+			out = append(out, res)
+			keys = append(keys, k)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, nil, false, err
+		}
+		return out, keys, more, nil
+	}
+
+	if collapse != nil {
+		q, args := ix.collapseQuery(matchedSQL, matchedArgs, collapse, sortLimit, limit, offset, after)
+		return scanRows(q, args, 0, limit)
+	}
+
+	if sp.hasField {
+		// CTE bind order: matchedArgs (in JOIN) -> selectArgs (in SELECT COALESCE) -> joinArgs (in LEFT JOIN) -> keysetArgs (in WHERE).
+		// Wrap matched in a CTE so args follow SQL text cleanly:
+		// WITH m AS (matchedSQL), sorted AS (SELECT d.doc_id, d.rank, d.body, <selectCols> FROM docs d JOIN m ... <joins>)
+		// Note: <selectCols> appears BEFORE <joins> in SQL text!
+		args := append([]any{}, matchedArgs...)
+		args = append(args, sp.selectArgs...)
+		args = append(args, sp.joinArgs...)
+		where := ""
+		offsetClause := fmt.Sprintf(" OFFSET %d", offset)
+		if after != nil {
+			kw, kargs := buildKeysetWhere(sp.effKeys, after.k, after.id)
+			where = " WHERE " + kw
+			args = append(args, kargs...)
+			offsetClause = ""
+		}
+		q := fmt.Sprintf(`WITH m AS (%s),
+			sorted AS (SELECT d.doc_id, d.rank, d.body, %s FROM %s_docs d JOIN m ON m.doc_id = d.doc_id %s)
+			SELECT * FROM sorted%s ORDER BY %s LIMIT %d%s`,
+			matchedSQL, sp.selectCols, ix.prefix, sp.joins, where, sp.outerOrderBy, limit+1, offsetClause)
+		return scanRows(q, args, len(sp.effKeys), limit)
+	}
+
+	// Pure rank sort (rank DESC or rank ASC).
+	if after != nil {
+		desc := sp.effKeys[0].desc
+		dir := "ASC"
+		op := ">"
+		if desc {
+			dir = "DESC"
+			op = "<"
+		}
+		lastRank := after.k[0].(int64)
+		extraWhere := ""
+		if !matchAll {
+			extraWhere = fmt.Sprintf(" AND d.doc_id IN (%s)", matchedSQL)
+		}
+		args1 := []any{lastRank, after.id}
+		if !matchAll {
+			args1 = append(args1, matchedArgs...)
+		}
+		q1 := fmt.Sprintf(`SELECT d.doc_id, d.rank, d.body FROM %s_docs d
+			WHERE d.rank = ? AND d.doc_id > ?%s
+			ORDER BY d.rank %s, d.doc_id ASC LIMIT %d`,
+			ix.prefix, extraWhere, dir, limit+1)
+		out1, keys1, more1, err := scanRows(q1, args1, 0, limit)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if more1 || (desc && lastRank == 0) {
+			return out1, keys1, more1, nil
+		}
+		rem := limit - len(out1)
+		args2 := []any{lastRank}
+		if !matchAll {
+			args2 = append(args2, matchedArgs...)
+		}
+		q2 := fmt.Sprintf(`SELECT d.doc_id, d.rank, d.body FROM %s_docs d
+			WHERE d.rank %s ?%s
+			ORDER BY d.rank %s, d.doc_id ASC LIMIT %d`,
+			ix.prefix, op, extraWhere, dir, rem+1)
+		out2, keys2, more2, err := scanRows(q2, args2, 0, rem)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		return append(out1, out2...), append(keys1, keys2...), more2, nil
+	}
+
+	// Pure rank sort, first page or explicit offset.
+	var q string
+	var args []any
+	if matchAll {
+		q = fmt.Sprintf(`SELECT d.doc_id, d.rank, d.body FROM %s_docs d ORDER BY %s LIMIT %d OFFSET %d`,
+			ix.prefix, sp.directOrder, limit+1, offset)
+	} else {
+		q = fmt.Sprintf(`SELECT d.doc_id, d.rank, d.body FROM %s_docs d
+			JOIN (%s) m ON m.doc_id = d.doc_id
+			ORDER BY %s LIMIT %d OFFSET %d`,
+			ix.prefix, matchedSQL, sp.directOrder, limit+1, offset)
+		args = matchedArgs
+	}
+	return scanRows(q, args, 0, limit)
 }
 
 func (ix *Index) discoverFacets(s *Store, matchedSQL string, matchedArgs []any, req SearchRequest) ([]FacetResult, error) {
@@ -608,20 +935,162 @@ func jsNumber(f float64) string {
 	return strconv.FormatFloat(f, 'f', -1, 64)
 }
 
-func encodeSearchCursor(offset int) string {
-	b, _ := json.Marshal(map[string]int{"o": offset})
+const (
+	cursorVersion  = 2
+	maxCursorBytes = 4096
+	maxDocIDBytes  = 500
+	maxRankValue   = (1 << 31) - 1
+)
+
+type keysetAfter struct {
+	k  []any
+	id string
+}
+
+type decodedCursor struct {
+	after *keysetAfter
+	pos   *int
+}
+
+type cursorWire struct {
+	V  int    `json:"v"`
+	K  []any  `json:"k,omitempty"`
+	ID string `json:"id,omitempty"`
+	P  *int   `json:"p,omitempty"`
+}
+
+func encodeKeysetCursor(after *keysetAfter, pos *int) string {
+	w := cursorWire{V: cursorVersion, P: pos}
+	if after != nil {
+		w.K = after.k
+		w.ID = after.id
+	}
+	b, _ := json.Marshal(w)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func decodeSearchCursor(s string) (int, bool) {
+func decodeSearchCursor(s string) (*decodedCursor, error) {
+	if len(s) == 0 || len(s) > maxCursorBytes {
+		return nil, common.BadRequest("invalid cursor")
+	}
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
-		return 0, false
+		raw, err = base64.URLEncoding.DecodeString(s)
+		if err != nil {
+			return nil, common.BadRequest("invalid cursor")
+		}
 	}
-	var m map[string]int
-	if json.Unmarshal(raw, &m) != nil {
-		return 0, false
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil || m == nil {
+		return nil, common.BadRequest("invalid cursor")
 	}
-	o, ok := m["o"]
-	return o, ok
+	vNum, ok := m["v"].(json.Number)
+	if !ok {
+		return nil, common.BadRequest("invalid cursor")
+	}
+	vInt, err := vNum.Int64()
+	if err != nil || vInt != cursorVersion {
+		return nil, common.BadRequest("invalid cursor")
+	}
+
+	var pos *int
+	if pRaw, exists := m["p"]; exists {
+		pNum, ok := pRaw.(json.Number)
+		if !ok {
+			return nil, common.BadRequest("invalid cursor")
+		}
+		pInt, err := pNum.Int64()
+		if err != nil || pInt < 0 || pInt > math.MaxInt {
+			return nil, common.BadRequest("invalid cursor")
+		}
+		pv := int(pInt)
+		pos = &pv
+	}
+
+	kRaw, hasK := m["k"]
+	idRaw, hasID := m["id"]
+	if hasK != hasID {
+		return nil, common.BadRequest("invalid cursor")
+	}
+	if !hasK {
+		if pos == nil {
+			return nil, common.BadRequest("invalid cursor")
+		}
+		return &decodedCursor{pos: pos}, nil
+	}
+
+	arr, ok := kRaw.([]any)
+	if !ok || len(arr) == 0 || len(arr) > 32 {
+		return nil, common.BadRequest("invalid cursor")
+	}
+	k := make([]any, len(arr))
+	for i, item := range arr {
+		switch v := item.(type) {
+		case nil:
+			k[i] = nil
+		case json.Number:
+			if iv, err := v.Int64(); err == nil {
+				k[i] = iv
+			} else if fv, err := v.Float64(); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+				k[i] = fv
+			} else {
+				return nil, common.BadRequest("invalid cursor")
+			}
+		case string:
+			if len(v) > maxAtomBytes {
+				return nil, common.BadRequest("invalid cursor")
+			}
+			k[i] = v
+		default:
+			return nil, common.BadRequest("invalid cursor")
+		}
+	}
+
+	idStr, ok := idRaw.(string)
+	if !ok || len(idStr) == 0 || len(idStr) > maxDocIDBytes {
+		return nil, common.BadRequest("invalid cursor")
+	}
+	return &decodedCursor{after: &keysetAfter{k: k, id: idStr}, pos: pos}, nil
+}
+
+func validateAfterForSort(after *keysetAfter, effKeys []effSortKey) error {
+	if len(after.k) != len(effKeys) {
+		return common.BadRequest("cursor does not match sort order")
+	}
+	for i, sk := range effKeys {
+		switch sk.kind {
+		case sortKindRank:
+			switch v := after.k[i].(type) {
+			case int64:
+				if v < 0 || v > maxRankValue {
+					return common.BadRequest("cursor does not match sort order")
+				}
+			case float64:
+				if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v || v < 0 || v > maxRankValue {
+					return common.BadRequest("cursor does not match sort order")
+				}
+				after.k[i] = int64(v)
+			default:
+				return common.BadRequest("cursor does not match sort order")
+			}
+		case sortKindNumber:
+			switch v := after.k[i].(type) {
+			case float64:
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					return common.BadRequest("cursor does not match sort order")
+				}
+			case int64:
+				after.k[i] = float64(v)
+			default:
+				return common.BadRequest("cursor does not match sort order")
+			}
+		case sortKindAtom:
+			if _, ok := after.k[i].(string); !ok {
+				return common.BadRequest("cursor does not match sort order")
+			}
+		}
+	}
+	return nil
 }
