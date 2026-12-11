@@ -302,6 +302,12 @@ func TestDatastoreAndSearchToolsRoundTrip(t *testing.T) {
 	if srStats["document_count"].(float64) != 1 || srStats["size_bytes"].(float64) <= 0 {
 		t.Fatalf("search_get_stats = %v, want 1 document and a size", srStats)
 	}
+	for tool, instance := range map[string]string{"datastore_get_usage": "appdb", "search_get_usage": "idx"} {
+		out := runTool(t, h, tool, map[string]any{"instance": instance, "period": "2026-12"})
+		if out["period"] != "2026-12" || out["recorded_from"] != nil || len(out["usage"].([]any)) != 0 {
+			t.Fatalf("%s = %v, want an empty 2026-12", tool, out)
+		}
+	}
 	if _, isErr := toolText(t, h, "search_delete_documents", map[string]any{
 		"instance": "idx", "index": "products", "ids": []any{"p1"},
 	}); !isErr {

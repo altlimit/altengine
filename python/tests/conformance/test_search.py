@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 
 from altengine import AltEngineError
@@ -97,6 +99,14 @@ class TestIndexManagement:
         schema = idx.schema()
         assert schema["name"] == "products"
         assert "number" in schema["fields"]["price"]
+
+    def test_usage(self, s):
+        page = s.usage(namespace="", limit=10)
+        assert page["period"] == datetime.now(timezone.utc).strftime("%Y-%m")
+        assert isinstance(page["usage"], list) and page["unattributed"]["reads"] >= 0
+        with pytest.raises(AltEngineError) as e:
+            s.usage(period="december")
+        assert e.value.code == "INVALID_ARGUMENT"
 
     def test_stats(self, s, idx):
         stats = idx.stats()

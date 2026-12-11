@@ -8,6 +8,7 @@ import type {
   Key,
   NamespacesPage,
   NamespaceStats,
+  DatastoreUsagePage,
   PutDocument,
   QueryRequest,
   QueryResult,
@@ -110,6 +111,16 @@ export class DatastoreClient {
    * automatically (increments would double-apply); a failed `check` throws a 409. */
   async transaction(operations: TxnOp[]): Promise<TransactionResult> {
     return this.http.request("POST", `${this.nsBase}/transaction`, { body: { operations }, retry: false });
+  }
+
+  /** A month's usage by namespace: `period` is a UTC month (`YYYY-MM`), the current one by default.
+   *  Instance-wide unless `namespace` is given (`""` is the default one). Follow `cursor` while
+   *  `has_more` before adding anything up. */
+  async usage(opts: { period?: string; namespace?: string; limit?: number; cursor?: string } = {}): Promise<DatastoreUsagePage> {
+    const namespace = opts.namespace === undefined ? undefined : opts.namespace || "_default";
+    return this.http.request("GET", `${this.base}/usage`, {
+      query: { period: opts.period, namespace, limit: opts.limit, cursor: opts.cursor },
+    });
   }
 
   /** This namespace's document count and stored size. Throws `NOT_FOUND` if it doesn't exist. */

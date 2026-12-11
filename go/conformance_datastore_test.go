@@ -359,6 +359,18 @@ func TestDatastoreNamespaces(t *testing.T) {
 	}
 }
 
+func TestDatastoreUsage(t *testing.T) {
+	db := client().Datastore(uniq("sdk-conf"))
+	u, err := db.Usage(ctx(t), altengine.UsageOptions{Period: "2026-12", Namespace: "_default"})
+	if err != nil || u.Period != "2026-12" || u.Usage == nil {
+		t.Fatalf("usage=%+v err=%v", u, err)
+	}
+	var apiErr *altengine.APIError
+	if _, err := db.Usage(ctx(t), altengine.UsageOptions{Period: "december"}); !errors.As(err, &apiErr) || apiErr.Code != "INVALID_ARGUMENT" {
+		t.Fatalf("usage of a bad period: %v, want INVALID_ARGUMENT", err)
+	}
+}
+
 func TestDatastoreNamespaceStats(t *testing.T) {
 	ns := client().Datastore(uniq("sdk-conf")).WithNamespace(uniq("stats"))
 	var apiErr *altengine.APIError

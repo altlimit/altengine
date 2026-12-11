@@ -43,6 +43,7 @@ Shared payloads live in `fixtures/` so every language exercises identical data.
 - [ ] namespaces: isolation between namespaces, list, delete (destructive)
 - [ ] namespace stats: document_count across collections and size_bytes > 0; unknown
       namespace → NOT_FOUND and not created
+- [ ] usage: as for search, without queries
 - [ ] document too large (>1 MiB) → DOCUMENT_TOO_LARGE
 
 ## Search
@@ -60,6 +61,8 @@ Shared payloads live in `fixtures/` so every language exercises identical data.
 - [ ] listDocuments keyset pagination (start_id/include_start) to exhaustion
 - [ ] schema reflects the union of indexed fields
 - [ ] index stats: document_count and size_bytes > 0; unknown index → NOT_FOUND
+- [ ] usage: the current month by default, `usage` a list, `unattributed` with every metric;
+      a period that is not a month → INVALID_ARGUMENT
 - [ ] delete docs → deleted count; delete index (destructive)
 - [ ] namespace isolation via the path (`/ns/{ns}/idx/{index}/…`)
 - [ ] listNamespaces returns namespaces with live indexes (default namespace as "")

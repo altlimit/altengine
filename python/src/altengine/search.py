@@ -36,6 +36,26 @@ class SearchClient:
         namespace appears as ``""``."""
         return self._http.request("GET", f"{self._base}/ns", query={"q": q, "limit": limit})
 
+    def usage(
+        self,
+        period: Optional[str] = None,
+        namespace: Optional[str] = None,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """A month's usage by index, in the units it is billed in: ``{"period",
+        "recorded_from", "usage", "unattributed", "has_more", "cursor"}``. ``period`` is a UTC
+        month (``YYYY-MM``), the current one by default. Instance-wide unless ``namespace`` is
+        given (``""`` is the default one). Pass ``cursor`` back while ``has_more`` before adding
+        anything up."""
+        query = {
+            "period": period,
+            "namespace": None if namespace is None else namespace or "_default",
+            "limit": limit,
+            "cursor": cursor,
+        }
+        return self._http.request("GET", f"{self._base}/usage", query=query)
+
     def delete_index(self, name: str) -> bool:
         """Delete an index and all its documents. Requires a ``full`` grant."""
         res = self._http.request("DELETE", f"{self._ns}/idx/{seg(name)}")
@@ -150,6 +170,21 @@ class AsyncSearchClient:
 
     async def list_namespaces(self, q: Optional[str] = None, limit: Optional[int] = None) -> Dict[str, Any]:
         return await self._http.request("GET", f"{self._base}/ns", query={"q": q, "limit": limit})
+
+    async def usage(
+        self,
+        period: Optional[str] = None,
+        namespace: Optional[str] = None,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        query = {
+            "period": period,
+            "namespace": None if namespace is None else namespace or "_default",
+            "limit": limit,
+            "cursor": cursor,
+        }
+        return await self._http.request("GET", f"{self._base}/usage", query=query)
 
     async def delete_index(self, name: str) -> bool:
         res = await self._http.request("DELETE", f"{self._ns}/idx/{seg(name)}")

@@ -179,6 +179,20 @@ final class DatastoreTest extends ConformanceTestCase
         $this->assertContains($a['id'], $ids);
     }
 
+    public function testUsage(): void
+    {
+        $page = self::$db->usage(namespace: '', limit: 10);
+        $this->assertSame(gmdate('Y-m'), $page['period']);
+        $this->assertIsArray($page['usage']);
+        $this->assertGreaterThanOrEqual(0, $page['unattributed']['reads']);
+        try {
+            self::$db->usage('december');
+            $this->fail('a bad period must throw');
+        } catch (AltEngineError $e) {
+            $this->assertSame('INVALID_ARGUMENT', $e->errorCode);
+        }
+    }
+
     public function testNamespaceStats(): void
     {
         $ns = self::$db->withNamespace(self::uniq('stats'));

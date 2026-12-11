@@ -136,6 +136,27 @@ export interface NamespaceInfo {
   created_at: number;
 }
 
+/** What one namespace used in a month, in the units it is billed in. */
+export interface NamespaceUsage {
+  namespace: string;
+  reads: number;
+  rows_written: number;
+  /** Stored size averaged over the whole month, in units of 10^9 bytes. In the current month it
+   *  is what has accrued so far. */
+  storage_gb_months: number;
+}
+
+export interface DatastoreUsagePage {
+  period: string;
+  /** When recording began, in epoch milliseconds; null when nothing was recorded. */
+  recorded_from: number | null;
+  usage: NamespaceUsage[];
+  /** Usage tied to no listed namespace. Covers the whole instance, and is the same on every page. */
+  unattributed: Omit<NamespaceUsage, "namespace">;
+  has_more: boolean;
+  cursor: string | null;
+}
+
 /** A namespace's current size. */
 export interface NamespaceStats {
   namespace: string;

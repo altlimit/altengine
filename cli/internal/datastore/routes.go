@@ -41,6 +41,7 @@ func (h *Handler) WithLive(p LivePublisher) *Handler { h.Live = p; return h }
 func (h *Handler) Register(mux *http.ServeMux) {
 	p := "/v1/datastore/{instance}"
 	i := p + "/ns/{ns}/col"
+	mux.HandleFunc("GET "+p+"/usage", common.Wrap(h.usage))
 	mux.HandleFunc("GET "+p+"/ns", common.Wrap(h.listNamespaces))
 	mux.HandleFunc("GET "+p+"/ns/{ns}/stats", common.Wrap(h.namespaceStats))
 	mux.HandleFunc("DELETE "+p+"/ns/{ns}", common.Wrap(h.deleteNamespace))
@@ -162,6 +163,25 @@ func (h *Handler) listNamespaces(w http.ResponseWriter, r *http.Request) error {
 		cursor = common.EncodeListCursor(last.Created, last.Namespace)
 	}
 	common.WriteJSON(w, 200, map[string]any{"namespaces": matched, "has_more": hasMore, "cursor": cursor})
+	return nil
+}
+
+func (h *Handler) usage(w http.ResponseWriter, r *http.Request) error {
+	id, user, err := h.Ident.ResolveRequest(r, h.Auth)
+	if err != nil {
+		return err
+	}
+	if err := auth.Require(id, "datastore", r.PathValue("instance"), auth.Read); err != nil {
+		return err
+	}
+	if err := backendOnly(user, "reading usage"); err != nil {
+		return err
+	}
+	out, err := common.EmptyUsage(r, "reads", "rows_written")
+	if err != nil {
+		return err
+	}
+	common.WriteJSON(w, 200, out)
 	return nil
 }
 

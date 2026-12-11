@@ -127,6 +127,14 @@ describe("search index management", () => {
     expect(schema.fields.price).toContain("number");
   });
 
+  it("usage reports the current month, and refuses a bad period", async () => {
+    const page = await s.usage({ namespace: "", limit: 10 });
+    expect(page.period).toBe(new Date().toISOString().slice(0, 7));
+    expect(Array.isArray(page.usage)).toBe(true);
+    expect(page.unattributed.reads).toBeGreaterThanOrEqual(0);
+    await expect(s.usage({ period: "december" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+  });
+
   it("stats count documents and bytes", async () => {
     const stats = await idx.stats();
     expect(stats.name).toBe("products");

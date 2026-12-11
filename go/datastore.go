@@ -207,6 +207,52 @@ func (o ListOptions) query() url.Values {
 	return q
 }
 
+// UsageOptions selects a page of a month's usage.
+type UsageOptions struct {
+	// Period is a UTC month as YYYY-MM; empty is the current month so far.
+	Period string
+	// Namespace keeps one namespace; empty is all of them, "_default" the default one.
+	Namespace string
+	// Limit is the page size: default 100, max 1000.
+	Limit int
+	// Cursor continues from the page that returned it.
+	Cursor string
+}
+
+func (o UsageOptions) query() url.Values {
+	q := ListOptions{Limit: o.Limit, Cursor: o.Cursor}.query()
+	if o.Period != "" {
+		q.Set("period", o.Period)
+	}
+	if o.Namespace != "" {
+		q.Set("namespace", o.Namespace)
+	}
+	return q
+}
+
+// NamespaceUsage is what one namespace used in a month, in the units it is billed in.
+type NamespaceUsage struct {
+	Namespace   string `json:"namespace"`
+	Reads       int64  `json:"reads"`
+	RowsWritten int64  `json:"rows_written"`
+	// StorageGBMonths is stored size averaged over the whole month, in units of 10^9 bytes. In
+	// the current month it is what has accrued so far.
+	StorageGBMonths float64 `json:"storage_gb_months"`
+}
+
+// DatastoreUsagePage is one page of a datastore instance's usage by namespace.
+type DatastoreUsagePage struct {
+	Period string `json:"period"`
+	// RecordedFrom is when recording began, in epoch milliseconds; nil when nothing was recorded.
+	RecordedFrom *int64           `json:"recorded_from"`
+	Usage        []NamespaceUsage `json:"usage"`
+	// Unattributed is usage tied to no listed namespace. It covers the whole instance and is the
+	// same on every page.
+	Unattributed NamespaceUsage `json:"unattributed"`
+	HasMore      bool           `json:"has_more"`
+	Cursor       string         `json:"cursor"`
+}
+
 // --- client ---
 
 // Datastore is a client for one datastore instance, bound to a namespace.
@@ -447,6 +493,21 @@ func (d *Datastore) ListNamespaces(ctx context.Context, opts ListOptions) (*Data
 	err := d.http.do(ctx, request{
 		method: "GET",
 		path:   "/v1/datastore/" + seg(d.Instance) + "/ns",
+		query:  opts.query(),
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Usage returns a month's usage by namespace (instance-wide, not bound to this client's
+// namespace). Follow Cursor while HasMore before adding anything up.
+func (d *Datastore) Usage(ctx context.Context, opts UsageOptions) (*DatastoreUsagePage, error) {
+	var out DatastoreUsagePage
+	err := d.http.do(ctx, request{
+		method: "GET",
+		path:   "/v1/datastore/" + seg(d.Instance) + "/usage",
 		query:  opts.query(),
 	}, &out)
 	if err != nil {

@@ -164,6 +164,29 @@ export interface ListDocumentsOptions {
   limit?: number;
 }
 
+/** What one index used in a month, in the units it is billed in. */
+export interface IndexUsage {
+  namespace: string;
+  index: string;
+  queries: number;
+  reads: number;
+  rows_written: number;
+  /** Stored size averaged over the whole month, in units of 10^9 bytes. In the current month it
+   *  is what has accrued so far. */
+  storage_gb_months: number;
+}
+
+export interface SearchUsagePage {
+  period: string;
+  /** When recording began, in epoch milliseconds; null when nothing was recorded. */
+  recorded_from: number | null;
+  usage: IndexUsage[];
+  /** Usage tied to no listed index. Covers the whole instance, and is the same on every page. */
+  unattributed: Omit<IndexUsage, "namespace" | "index">;
+  has_more: boolean;
+  cursor: string | null;
+}
+
 /** An index's current size. */
 export interface IndexStats {
   name: string;

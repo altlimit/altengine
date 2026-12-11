@@ -23,6 +23,7 @@ func NewHandler(reg *control.Registry, a *auth.Store, mgr *Manager) *Handler {
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	p := "/v1/search/{instance}"
+	mux.HandleFunc("GET "+p+"/usage", common.Wrap(h.usage))
 	mux.HandleFunc("GET "+p+"/ns", common.Wrap(h.listNamespaces))
 	i := p + "/ns/{ns}/idx"
 	mux.HandleFunc("GET "+i, common.Wrap(h.listIndexes))
@@ -140,6 +141,22 @@ func (h *Handler) schema(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	common.WriteJSON(w, 200, map[string]any{"name": r.PathValue("index"), "namespace": decodeNs(r.PathValue("ns")), "fields": sc})
+	return nil
+}
+
+func (h *Handler) usage(w http.ResponseWriter, r *http.Request) error {
+	id, err := h.Auth.Resolve(r)
+	if err != nil {
+		return err
+	}
+	if err := auth.Require(id, "search", r.PathValue("instance"), auth.Read); err != nil {
+		return err
+	}
+	out, err := common.EmptyUsage(r, "queries", "reads", "rows_written")
+	if err != nil {
+		return err
+	}
+	common.WriteJSON(w, 200, out)
 	return nil
 }
 

@@ -216,6 +216,24 @@ class Datastore
         return $this->http->request('GET', "{$this->base}/ns", ['q' => $q, 'limit' => $limit, 'cursor' => $cursor]);
     }
 
+    /**
+     * A month's usage by namespace, in the units it is billed in. $period is a UTC
+     * month (YYYY-MM), the current one by default. Instance-wide unless $namespace
+     * is given ("" is the default one). Pass `cursor` back while `has_more`
+     * before adding anything up.
+     *
+     * @return array{period: string, recorded_from: ?int, usage: list<array>, unattributed: array, has_more: bool, cursor: ?string}
+     */
+    public function usage(?string $period = null, ?string $namespace = null, ?int $limit = null, ?string $cursor = null): array
+    {
+        return $this->http->request('GET', "{$this->base}/usage", [
+            'period' => $period,
+            'namespace' => $namespace === '' ? '_default' : $namespace,
+            'limit' => $limit,
+            'cursor' => $cursor,
+        ]);
+    }
+
     /** Delete a namespace and everything in it. Requires a `full` grant. */
     public function deleteNamespace(string $namespace): bool
     {

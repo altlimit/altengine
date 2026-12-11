@@ -17,6 +17,28 @@ import (
 	"net/url"
 )
 
+var usageArgs = map[string]any{
+	"instance":  instanceArg,
+	"period":    map[string]any{"type": "string", "description": "Month as YYYY-MM, UTC. Omit for the current month so far."},
+	"namespace": map[string]any{"type": "string", "description": "Only this namespace (`_default` is the default one). Omit for all of them."},
+	"limit":     map[string]any{"type": "number", "description": "Rows per page. Default 100, max 1000."},
+	"cursor":    map[string]any{"type": "string", "description": "From a previous response, to fetch the next page."},
+}
+
+func (h *Handler) usage(r *http.Request, service string, args map[string]any) (any, error) {
+	in, err := h.instanceOf(service, argString(args, "instance"))
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{}
+	for _, k := range []string{"period", "namespace", "cursor"} {
+		if args[k] != nil {
+			q.Set(k, argString(args, k))
+		}
+	}
+	return h.serveInternal(r, http.MethodGet, fmt.Sprintf("/v1/%s/%s/usage?%s", service, url.PathEscape(in.Name), q.Encode()), nil)
+}
+
 func init() {
 	register(
 		// --- search ---------------------------------------------------------
@@ -65,6 +87,18 @@ func init() {
 				path := fmt.Sprintf("/v1/search/%s/ns/%s/idx/%s/stats",
 					url.PathEscape(in.Name), nsSegment(args), url.PathEscape(argString(args, "index")))
 				return h.serveInternal(r, http.MethodGet, path, nil)
+			},
+		},
+		tool{
+			name:  "search_get_usage",
+			title: "Get a month's usage by search index",
+			description: "What each index of one search instance used in a month: queries, reads, rows_written and storage_gb_months, the units it is billed in " +
+				"when hosted. The emulator meters nothing, so here `usage` is always empty and `recorded_from` is null. That does not mean the usage is free.",
+			required:    []string{"instance"},
+			props:       usageArgs,
+			annotations: readOnly,
+			run: func(h *Handler, r *http.Request, args map[string]any) (any, error) {
+				return h.usage(r, "search", args)
 			},
 		},
 		tool{
@@ -132,6 +166,18 @@ func init() {
 				}
 				path := fmt.Sprintf("/v1/datastore/%s/ns/%s/stats", url.PathEscape(in.Name), nsSegment(args))
 				return h.serveInternal(r, http.MethodGet, path, nil)
+			},
+		},
+		tool{
+			name:  "datastore_get_usage",
+			title: "Get a month's usage by datastore namespace",
+			description: "What each namespace of one datastore instance used in a month: reads, rows_written and storage_gb_months, the units it is billed in " +
+				"when hosted. The emulator meters nothing, so here `usage` is always empty and `recorded_from` is null. That does not mean the usage is free.",
+			required:    []string{"instance"},
+			props:       usageArgs,
+			annotations: readOnly,
+			run: func(h *Handler, r *http.Request, args map[string]any) (any, error) {
+				return h.usage(r, "datastore", args)
 			},
 		},
 		tool{

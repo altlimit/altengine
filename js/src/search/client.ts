@@ -2,6 +2,7 @@ import { Http, seg, nsSeg } from "../http.js";
 import type {
   IndexSchema,
   IndexStats,
+  SearchUsagePage,
   IndexesPage,
   IndexInfo,
   ListDocumentsOptions,
@@ -74,6 +75,16 @@ export class SearchClient {
    * namespace); the default namespace appears as `""`. */
   async listNamespaces(opts: { q?: string; limit?: number } = {}): Promise<{ namespaces: string[]; has_more: boolean }> {
     return this.http.request("GET", `${this.base}/ns`, { query: { q: opts.q, limit: opts.limit } });
+  }
+
+  /** A month's usage by index: `period` is a UTC month (`YYYY-MM`), the current one by default.
+   *  Instance-wide unless `namespace` is given (`""` is the default one). Follow `cursor` while
+   *  `has_more` before adding anything up. */
+  async usage(opts: { period?: string; namespace?: string; limit?: number; cursor?: string } = {}): Promise<SearchUsagePage> {
+    const namespace = opts.namespace === undefined ? undefined : opts.namespace || "_default";
+    return this.http.request("GET", `${this.base}/usage`, {
+      query: { period: opts.period, namespace, limit: opts.limit, cursor: opts.cursor },
+    });
   }
 
   /** Delete an index and all its documents. Requires a `full` grant. */

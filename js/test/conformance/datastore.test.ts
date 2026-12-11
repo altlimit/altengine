@@ -156,6 +156,14 @@ describe("datastore transactions & indexes", () => {
 });
 
 describe("datastore namespaces", () => {
+  it("usage reports the current month, and refuses a bad period", async () => {
+    const page = await db.usage({ namespace: "", limit: 10 });
+    expect(page.period).toBe(new Date().toISOString().slice(0, 7));
+    expect(Array.isArray(page.usage)).toBe(true);
+    expect(page.unattributed.reads).toBeGreaterThanOrEqual(0);
+    await expect(db.usage({ period: "december" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+  });
+
   it("stats count a namespace's documents and bytes", async () => {
     const ns = db.withNamespace(uniq("stats"));
     await expect(ns.stats()).rejects.toMatchObject({ code: "NOT_FOUND" });

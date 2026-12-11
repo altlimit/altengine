@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	altengine "github.com/altlimit/altengine/go"
 )
@@ -304,6 +305,17 @@ func TestSearchIndexManagement(t *testing.T) {
 		var apiErr *altengine.APIError
 		if _, err := s.Index(uniq("missing")).Stats(ctx(t)); !errors.As(err, &apiErr) || apiErr.Code != "NOT_FOUND" {
 			t.Fatalf("stats of a missing index: %v, want NOT_FOUND", err)
+		}
+	})
+
+	t.Run("usage reports the current month", func(t *testing.T) {
+		u, err := s.Usage(ctx(t), altengine.UsageOptions{Limit: 10})
+		if err != nil || u.Period != time.Now().UTC().Format("2006-01") || u.Usage == nil {
+			t.Fatalf("usage=%+v err=%v", u, err)
+		}
+		var apiErr *altengine.APIError
+		if _, err := s.Usage(ctx(t), altengine.UsageOptions{Period: "december"}); !errors.As(err, &apiErr) || apiErr.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("usage of a bad period: %v, want INVALID_ARGUMENT", err)
 		}
 	})
 

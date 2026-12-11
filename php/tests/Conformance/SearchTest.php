@@ -137,6 +137,20 @@ final class SearchTest extends ConformanceTestCase
         $this->assertContains('number', $schema['fields']['price']);
     }
 
+    public function testUsage(): void
+    {
+        $page = self::$s->usage(namespace: '', limit: 10);
+        $this->assertSame(gmdate('Y-m'), $page['period']);
+        $this->assertIsArray($page['usage']);
+        $this->assertGreaterThanOrEqual(0, $page['unattributed']['reads']);
+        try {
+            self::$s->usage('december');
+            $this->fail('a bad period must throw');
+        } catch (AltEngineError $e) {
+            $this->assertSame('INVALID_ARGUMENT', $e->errorCode);
+        }
+    }
+
     public function testStats(): void
     {
         $stats = self::$idx->stats();

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 
 from altengine import AltEngineError
@@ -130,6 +132,14 @@ class TestTransactionsAndIndexes:
 
 
 class TestNamespaces:
+    def test_usage(self, db):
+        page = db.usage(namespace="", limit=10)
+        assert page["period"] == datetime.now(timezone.utc).strftime("%Y-%m")
+        assert isinstance(page["usage"], list) and page["unattributed"]["reads"] >= 0
+        with pytest.raises(AltEngineError) as e:
+            db.usage(period="december")
+        assert e.value.code == "INVALID_ARGUMENT"
+
     def test_stats(self, db, destructive_ok):
         ns = db.with_namespace(uniq("stats"))
         with pytest.raises(AltEngineError) as e:

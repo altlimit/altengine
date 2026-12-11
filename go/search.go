@@ -280,6 +280,31 @@ type IndexSchema struct {
 	Fields    map[string][]string `json:"fields"`
 }
 
+// IndexUsage is what one index used in a month, in the units it is billed in.
+type IndexUsage struct {
+	Namespace   string `json:"namespace"`
+	Index       string `json:"index"`
+	Queries     int64  `json:"queries"`
+	Reads       int64  `json:"reads"`
+	RowsWritten int64  `json:"rows_written"`
+	// StorageGBMonths is stored size averaged over the whole month, in units of 10^9 bytes. In
+	// the current month it is what has accrued so far.
+	StorageGBMonths float64 `json:"storage_gb_months"`
+}
+
+// SearchUsagePage is one page of a search instance's usage by index.
+type SearchUsagePage struct {
+	Period string `json:"period"`
+	// RecordedFrom is when recording began, in epoch milliseconds; nil when nothing was recorded.
+	RecordedFrom *int64       `json:"recorded_from"`
+	Usage        []IndexUsage `json:"usage"`
+	// Unattributed is usage tied to no listed index. It covers the whole instance and is the same
+	// on every page.
+	Unattributed IndexUsage `json:"unattributed"`
+	HasMore      bool       `json:"has_more"`
+	Cursor       string     `json:"cursor"`
+}
+
 // IndexStats is an index's current size.
 type IndexStats struct {
 	Name          string `json:"name"`
@@ -363,6 +388,17 @@ func (s *Search) ListIndexes(ctx context.Context, opts ListOptions) (*IndexesPag
 func (s *Search) ListNamespaces(ctx context.Context, opts ListOptions) (*NamespacesPage, error) {
 	var out NamespacesPage
 	err := s.http.do(ctx, request{method: "GET", path: s.base + "/ns", query: opts.query()}, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// Usage returns a month's usage by index (instance-wide, not bound to this client's
+// namespace). Follow Cursor while HasMore before adding anything up.
+func (s *Search) Usage(ctx context.Context, opts UsageOptions) (*SearchUsagePage, error) {
+	var out SearchUsagePage
+	err := s.http.do(ctx, request{method: "GET", path: s.base + "/usage", query: opts.query()}, &out)
 	if err != nil {
 		return nil, err
 	}
