@@ -153,6 +153,31 @@ describe("AuthClient", () => {
     expect(a.user?.claims?.name).toBe("Alice B"); // cached copy updated
   });
 
+  it("createAccount signs in when sign-up returns tokens", async () => {
+    const a = auth(vi.fn(async () => json(201, tokens("id-9"))) as any);
+    const res = await a.createAccount({ email: "alice@example.com", password: "pw-long-enough" });
+    expect(res.status).toBe("signed_in");
+    expect(await a.getToken()).toBe("id-9");
+  });
+
+  it("createAccount reports an emailed sign-in code without storing a session", async () => {
+    const user = { uid: "u2", identifier: "bo@example.com" };
+    const fetchMock = vi.fn(async (_url: any, init: any) => {
+      expect(JSON.parse(init.body)).toEqual({ email: "bo@example.com" });
+      return json(201, { signin_code_sent: true, user });
+    });
+    const a = auth(fetchMock as any);
+    expect(await a.createAccount({ email: "bo@example.com" })).toEqual({ status: "signin_code_sent", user });
+    expect(a.isSignedIn).toBe(false);
+    expect(await a.getToken()).toBeUndefined();
+  });
+
+  it("signUp refuses to pretend a token-less sign-up signed in", async () => {
+    const a = auth(vi.fn(async () => json(201, { verification_required: true, user: { uid: "u3", identifier: "cy@example.com" } })) as any);
+    await expect(a.signUp({ email: "cy@example.com", password: "pw-long-enough" })).rejects.toThrow(/createAccount/);
+    expect(a.isSignedIn).toBe(false);
+  });
+
   it("never reveals whether an account exists on passwordless start", async () => {
     const fetchMock = vi.fn(async (url: any, init: any) => {
       expect(String(url)).toBe("http://test.local/v1/auth/app-auth/passwordless/start");

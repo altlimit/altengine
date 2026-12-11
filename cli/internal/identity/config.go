@@ -50,8 +50,12 @@ type Config struct {
 	AllowSignup              bool
 	AccessTokenTTL           int64
 	RefreshTokenTTL          int64
+	PasswordEnabled          bool // default true; off: no /signin or reset, sign-up takes no password
 	PasswordlessEnabled      bool
 	PasswordlessCodeTTL      int64
+	MagicLinkEnabled         bool
+	MagicLinkURL             string
+	AllowedEmailDomains      []string // sign-up limited to these ("*.x.com" = any subdomain); empty = any
 	PasskeysEnabled          bool
 	TotpEnabled              bool
 	RequireEmailVerification bool
@@ -94,6 +98,23 @@ func stringOr(cfg map[string]any, key, def string) string {
 	return def
 }
 
+// stringsOr reads a list of strings, dropping anything that is not one.
+func stringsOr(cfg map[string]any, key string) []string {
+	out := []string{}
+	if list, ok := lookup(cfg, key).([]any); ok {
+		for _, v := range list {
+			if s, ok := v.(string); ok {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// EmailSignInEnabled reports whether any emailed sign-in (code or magic link) is on — what
+// /passwordless/* and a password-less sign-up need.
+func (c Config) EmailSignInEnabled() bool { return c.PasswordlessEnabled || c.MagicLinkEnabled }
+
 // ttl reads a numeric seconds value and clamps it into [min,max].
 func ttl(cfg map[string]any, key string, min, max, def int64) int64 {
 	n := def
@@ -123,8 +144,12 @@ func ParseConfig(cfg map[string]any) Config {
 		AllowSignup:              boolOr(cfg, "allowSignup", true),
 		AccessTokenTTL:           ttl(cfg, "accessTokenTtl", minAccessTTL, maxAccessTTL, defaultAccessTTL),
 		RefreshTokenTTL:          ttl(cfg, "refreshTokenTtl", minRefreshTTL, maxRefreshTTL, defaultRefresh),
+		PasswordEnabled:          boolOr(cfg, "passwordEnabled", true),
 		PasswordlessEnabled:      boolOr(cfg, "passwordlessEnabled", false),
 		PasswordlessCodeTTL:      ttl(cfg, "passwordlessCodeTtl", minCodeTTL, maxCodeTTL, defaultCodeTTL),
+		MagicLinkEnabled:         boolOr(cfg, "magicLinkEnabled", false),
+		MagicLinkURL:             strings.TrimSpace(stringOr(cfg, "magicLinkUrl", "")),
+		AllowedEmailDomains:      normalizeDomains(stringsOr(cfg, "allowedEmailDomains")),
 		PasskeysEnabled:          boolOr(cfg, "passkeysEnabled", false),
 		TotpEnabled:              boolOr(cfg, "totpEnabled", false),
 		RequireEmailVerification: boolOr(cfg, "requireEmailVerification", false),

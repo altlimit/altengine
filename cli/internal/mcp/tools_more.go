@@ -348,12 +348,12 @@ func init() {
 		tool{
 			name:        "auth_create_user",
 			title:       "Create an end user",
-			description: "Create an account directly, without the sign-up flow — for seeding test users or migrating one in. The fields you pass must satisfy the instance's configured sign-up fields. Sends no email — this is not a sign-up, so no welcome or verification mail goes out.",
-			required:    []string{"instance", "fields", "password"},
+			description: "Create an account directly, without the sign-up flow — for seeding test users or migrating one in. The fields you pass must satisfy the instance's configured sign-up fields. The password is optional: without one the account signs in by emailed code. The sign-up email-domain limit is not applied. Sends no email — this is not a sign-up, so no welcome or verification mail goes out.",
+			required:    []string{"instance", "fields"},
 			props: map[string]any{
 				"instance": instanceArg,
 				"fields":   map[string]any{"type": "object", "description": `The sign-up fields, e.g. {"email": "a@example.com", "name": "Ada"}.`},
-				"password": map[string]any{"type": "string", "description": "At least 8 characters."},
+				"password": map[string]any{"type": "string", "description": "Optional. At least 8 characters. Leave it out for an account that signs in by emailed code."},
 			},
 			annotations: writes,
 			run: func(h *Handler, r *http.Request, args map[string]any) (any, error) {
@@ -369,7 +369,9 @@ func init() {
 				for k, v := range f {
 					body[k] = v
 				}
-				body["password"] = args["password"]
+				if args["password"] != nil {
+					body["password"] = args["password"]
+				}
 				// The console's create, not the public /signup: no signup gate, no email, no
 				// session, and the account is not marked verify-pending.
 				u, err := h.serveInternal(r, http.MethodPost, "/admin/auth/"+url.PathEscape(in.ID)+"/users", body)

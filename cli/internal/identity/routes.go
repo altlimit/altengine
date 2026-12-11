@@ -122,17 +122,23 @@ func (h *Handler) config(w http.ResponseWriter, r *http.Request) error {
 		"fields":         fields,
 		"captcha":        map[string]any{"enabled": cfg.CaptchaEnabled, "site_key": cfg.CaptchaSiteKey},
 		"methods": map[string]any{
-			"password":     true,
+			"password":     cfg.PasswordEnabled,
 			"passkeys":     cfg.PasskeysEnabled,
 			"passwordless": cfg.PasswordlessEnabled,
+			"magic_link":   cfg.MagicLinkEnabled,
 			"totp":         cfg.TotpEnabled,
 		},
 	})
 	return nil
 }
 
+// noPassword is the stored hash of an account made without a password. VerifyPassword refuses
+// it (it is not a PBKDF2 string).
+const noPassword = ""
+
 // AdminCreateUser creates an account from the console or MCP, as hosted: the same signup-field
-// parsing and password rule as /signup, but it is not a signup. It ignores whether public
+// parsing and password rule as /signup, but it is not a signup. The password is optional
+// (without one the account signs in by emailed code), and the sign-up domain limit is not applied. It ignores whether public
 // signup is allowed, sends no email, issues no session, and never marks the account
 // verify-pending — so the email-verification gate, if on, refuses its password sign-in until
 // the address is verified, and turning the gate on later grandfathers it like any account that
@@ -142,13 +148,15 @@ func AdminCreateUser(store *Store, cfg Config, body map[string]any) (*UserRow, e
 	if err != nil {
 		return nil, err
 	}
-	password, err := validatePassword(body["password"])
-	if err != nil {
-		return nil, err
-	}
-	pwHash, err := HashPassword(password)
-	if err != nil {
-		return nil, err
+	pwHash := noPassword
+	if passwordGiven(body["password"]) {
+		password, err := validatePassword(body["password"])
+		if err != nil {
+			return nil, err
+		}
+		if pwHash, err = HashPassword(password); err != nil {
+			return nil, err
+		}
 	}
 	return store.CreateUser(identifier, pwHash, profile, nowMS(), false)
 }
@@ -163,6 +171,10 @@ func (h *Handler) signup(w http.ResponseWriter, r *http.Request) error {
 	if !cfg.AllowSignup {
 		return common.PermissionDenied("public signup is disabled for this instance")
 	}
+	// Passwords off: the only way into a new account is an emailed code or link.
+	if !cfg.PasswordEnabled && !cfg.EmailSignInEnabled() {
+		return common.PermissionDenied("no sign-in method is enabled for new accounts on this instance")
+	}
 	var body map[string]any
 	if err := readAuthJSON(r, &body); err != nil {
 		return err
@@ -171,13 +183,26 @@ func (h *Handler) signup(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	password, err := validatePassword(body["password"])
-	if err != nil {
-		return err
+	if len(cfg.AllowedEmailDomains) > 0 {
+		email := cfg.Signup.DeriveEmail(identifier, profile)
+		if email == "" {
+			return common.BadRequest("an email address is required to sign up")
+		}
+		if !EmailDomainAllowed(cfg.AllowedEmailDomains, email) {
+			return common.NewError(403, "sign-up is limited to email addresses at "+strings.Join(cfg.AllowedEmailDomains, ", "), "EMAIL_DOMAIN_NOT_ALLOWED")
+		}
 	}
-	pwHash, err := HashPassword(password)
-	if err != nil {
-		return err
+	pwHash := noPassword
+	if cfg.PasswordEnabled {
+		password, err := validatePassword(body["password"])
+		if err != nil {
+			return err
+		}
+		if pwHash, err = HashPassword(password); err != nil {
+			return err
+		}
+	} else if passwordGiven(body["password"]) {
+		return common.BadRequest("password sign-in is disabled on this instance — sign up without a password")
 	}
 	// Signup-collected fields go to `profile` (self-asserted); `claims` (authoritative,
 	// admin-set) starts empty — a user can never write it.
@@ -186,6 +211,20 @@ func (h *Handler) signup(w http.ResponseWriter, r *http.Request) error {
 	user, err := store.CreateUser(identifier, pwHash, profile, nowMS(), cfg.RequireEmailVerification)
 	if err != nil {
 		return err
+	}
+	// No password: no session yet. A sign-in code (and/or link) goes out instead, and the client
+	// finishes at /passwordless/verify.
+	if !cfg.PasswordEnabled {
+		code, err := h.issueCode(cfg, store, identifier, "login")
+		if err != nil {
+			return err
+		}
+		out := map[string]any{"signin_code_sent": true, "user": user.public()}
+		if h.Svc.DevOpen && code != "" {
+			out["dev_code"] = code // LOCAL DEV ONLY
+		}
+		common.WriteJSON(w, 201, out)
+		return nil
 	}
 	// Email-verify gate: when required, the account is created UNVERIFIED and gets no session —
 	// instead we issue a verify code and the client must confirm before it can sign in.
@@ -221,6 +260,9 @@ func (h *Handler) signin(w http.ResponseWriter, r *http.Request) error {
 	if err := readAuthJSON(r, &body); err != nil {
 		return err
 	}
+	if !cfg.PasswordEnabled {
+		return common.PermissionDenied("password sign-in is disabled")
+	}
 	identifier, idErr := normalizeBodyIdentifier(cfg, body)
 	password, ok := body["password"].(string)
 	if !ok {
@@ -236,10 +278,10 @@ func (h *Handler) signin(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	pwOK := false
-	if user != nil {
+	if user != nil && user.PwHash != noPassword {
 		pwOK = VerifyPassword(password, user.PwHash)
 	} else {
-		VerifyPassword(password, dummyHash)
+		VerifyPassword(password, dummyHash) // a miss, or an account with no password: same work
 	}
 	if user == nil || !pwOK {
 		return common.Unauthenticated("invalid credentials")
@@ -466,6 +508,9 @@ func (h *Handler) issueCode(cfg Config, store *Store, identifier, purpose string
 		label = "email verification"
 	}
 	log.Printf("[auth] %s code for %s: %s", label, email, code)
+	if purpose == "login" && cfg.MagicLinkEnabled && cfg.MagicLinkURL != "" {
+		log.Printf("[auth] sign-in link for %s: %s", email, MagicLink(cfg.MagicLinkURL, user.Identifier, code))
+	}
 	return code, nil
 }
 
@@ -484,7 +529,7 @@ func (h *Handler) passwordlessStart(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	if !cfg.PasswordlessEnabled {
+	if !cfg.EmailSignInEnabled() {
 		return common.PermissionDenied("passwordless sign-in is disabled")
 	}
 	var body map[string]any
@@ -506,7 +551,7 @@ func (h *Handler) passwordlessVerify(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	if !cfg.PasswordlessEnabled {
+	if !cfg.EmailSignInEnabled() {
 		return common.PermissionDenied("passwordless sign-in is disabled")
 	}
 	var body map[string]any
@@ -560,6 +605,9 @@ func (h *Handler) resetStart(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if !cfg.PasswordEnabled {
+		return common.PermissionDenied("password sign-in is disabled")
+	}
 	var body map[string]any
 	if err := readAuthJSON(r, &body); err != nil {
 		return err
@@ -578,6 +626,9 @@ func (h *Handler) resetVerify(w http.ResponseWriter, r *http.Request) error {
 	_, cfg, store, err := h.instance(r)
 	if err != nil {
 		return err
+	}
+	if !cfg.PasswordEnabled {
+		return common.PermissionDenied("password sign-in is disabled")
 	}
 	var body map[string]any
 	if err := readAuthJSON(r, &body); err != nil {
@@ -832,6 +883,10 @@ func normalizeBodyIdentifier(cfg Config, body map[string]any) (string, error) {
 	}
 	return NormalizeIdentifier(raw, cfg.Signup.IdentityType())
 }
+
+// passwordGiven reports whether a request carries a password: absent, null and "" are none;
+// anything else is one (and a non-string is then refused by validatePassword).
+func passwordGiven(v any) bool { return v != nil && v != "" }
 
 // validatePassword is the one rule for every path that sets a NEW password (signup, reset,
 // an agent-created account). Sign-in does not apply the maximum: an account made with a

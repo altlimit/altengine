@@ -5,7 +5,19 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
 
 ## Unreleased
 
+### Emulator
+
+- Auth: `passwordEnabled` (default on; off closes `/signin` and password reset, and sign-up
+  takes no password and issues a sign-in code instead), `magicLinkEnabled` + `magicLinkUrl`
+  (the sign-in link is printed to the log beside the code), and `allowedEmailDomains`
+  (sign-up refused outside them with `403 EMAIL_DOMAIN_NOT_ALLOWED`). `auth_create_user`
+  takes no `password` for an account that signs in by code.
+
 ### SDKs
+
+- JS: `auth.createAccount(fields)` resolves to `signed_in`, `signin_code_sent` or
+  `verification_required`. `signUp` rejects, rather than storing an empty session, when the
+  sign-up issued no tokens. `AuthConfig.methods` gains `magic_link`.
 
 - JS: a container `Service` has `rollout` (`{ replaced, total, failed }` while a new version
   replaces its copies one at a time, else `null`), and a service log line has `instance`, the

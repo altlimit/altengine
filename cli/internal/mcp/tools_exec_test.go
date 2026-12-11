@@ -434,6 +434,31 @@ func TestAuthCreateUserUnderVerifyGate(t *testing.T) {
 	}
 }
 
+// With password sign-in off, auth_create_user takes no password, and the account signs in by
+// emailed code — as hosted.
+func TestAuthCreateUserWithoutPassword(t *testing.T) {
+	h := newLiveHandler(t)
+	mustCreate(t, h, "auth", "nopw")
+	in := h.reg.Get("auth", "nopw")
+	if err := h.reg.SaveConfig(in, map[string]any{"settings": map[string]any{"passwordEnabled": false, "passwordlessEnabled": true}}); err != nil {
+		t.Fatal(err)
+	}
+	created := runTool(t, h, "auth_create_user", map[string]any{"instance": "nopw", "fields": map[string]any{"email": "ada@example.com"}})
+	if created["identifier"] != "ada@example.com" {
+		t.Fatalf("auth_create_user without a password returned %v", created)
+	}
+	start, err := h.serveInternal(httptest.NewRequest("POST", "/", nil), http.MethodPost, "/v1/auth/nopw/passwordless/start",
+		map[string]any{"identifier": "ada@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := start["dev_code"].(string)
+	if _, err := h.serveInternal(httptest.NewRequest("POST", "/", nil), http.MethodPost, "/v1/auth/nopw/passwordless/verify",
+		map[string]any{"identifier": "ada@example.com", "code": code}); err != nil {
+		t.Fatalf("the account could not sign in by code: %v", err)
+	}
+}
+
 // Auth and blob take their region at creation and never after; every other service sets it
 // through config, so create_instance refuses one for them.
 func TestCreateInstanceRegion(t *testing.T) {

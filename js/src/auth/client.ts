@@ -24,7 +24,7 @@
 import { AltEngineError, AltEngineNetworkError } from "../errors.js";
 import { DEFAULT_BASE_URL, DEV_BASE_URL, seg } from "../constants.js";
 import { defaultStorage, memoryStorage, type TokenStorage } from "./storage.js";
-import type { AuthConfig, AuthSession, AuthUser, SignInResult, StoredSession, AuthTokens } from "./types.js";
+import type { AuthConfig, AuthSession, AuthUser, SignInResult, SignUpResult, StoredSession, AuthTokens } from "./types.js";
 
 export interface AuthClientOptions {
   /** The auth instance name, e.g. "myapp-auth". */
@@ -164,10 +164,29 @@ export class AuthClient {
   // --- sign up / in / out -------------------------------------------------
 
   /** Create an account. Pass the configured sign-up fields plus `password`,
-   * e.g. `{ email, name, password }`. Signs the new user in. */
+   * e.g. `{ email, name, password }`. Signs the new user in. On an instance where
+   * sign-up does not sign in — password sign-in off, or email verification
+   * required — it rejects after creating the account: use {@link createAccount}. */
   async signUp(fields: Record<string, unknown>): Promise<AuthSession> {
-    const t = await this.call<AuthSession>("POST", "/signup", fields);
-    return this.adopt(t);
+    const r = await this.createAccount(fields);
+    if (r.status === "signed_in") return r.session;
+    throw new Error(`account created, but this instance does not sign in at sign-up (${r.status}) — use createAccount()`);
+  }
+
+  /** Create an account and say what happens next. Pass the configured sign-up
+   * fields, plus `password` unless the instance has password sign-in off
+   * (`config().methods.password === false`). Resolves to `signed_in` with a
+   * session, or — with no session — `signin_code_sent` (finish with
+   * {@link passwordlessVerify}) or `verification_required`. */
+  async createAccount(fields: Record<string, unknown>): Promise<SignUpResult> {
+    const t = await this.call<
+      (AuthSession & { signin_code_sent?: undefined; verification_required?: undefined }) |
+      { signin_code_sent: true; user: AuthUser } |
+      { verification_required: true; user: AuthUser }
+    >("POST", "/signup", fields);
+    if ("signin_code_sent" in t && t.signin_code_sent) return { status: "signin_code_sent", user: t.user };
+    if ("verification_required" in t && t.verification_required) return { status: "verification_required", user: t.user };
+    return { status: "signed_in", session: this.adopt(t as AuthSession) };
   }
 
   /** Sign in with the identity field + password. When the account has two-factor

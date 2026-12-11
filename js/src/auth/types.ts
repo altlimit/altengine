@@ -20,7 +20,9 @@ export interface AuthConfig {
   identity_field: string;
   fields: AuthField[];
   captcha: { enabled: boolean; site_key?: string };
-  methods: { password: boolean; passkeys: boolean; passwordless: boolean; totp: boolean };
+  /** `password: false` means sign-up takes no password and emails a sign-in code (and/or a
+   * magic link) instead — use `createAccount()`. `magic_link` is absent on an older server. */
+  methods: { password: boolean; passkeys: boolean; passwordless: boolean; magic_link?: boolean; totp: boolean };
 }
 
 /** An end user of your app (not an altengine account).
@@ -60,6 +62,14 @@ export interface MfaChallenge {
 }
 
 /** The two possible outcomes of a sign-in attempt. */
+/** What `createAccount()` resolves to: signed in, or the account exists and the user must
+ * finish by email — a sign-in code (password sign-in off: complete with `passwordlessVerify`)
+ * or an address-verification code (email verification required). */
+export type SignUpResult =
+  | { status: "signed_in"; session: AuthSession }
+  | { status: "signin_code_sent"; user: AuthUser }
+  | { status: "verification_required"; user: AuthUser };
+
 export type SignInResult =
   | { status: "signed_in"; session: AuthSession }
   | { status: "mfa_required"; mfaToken: string };

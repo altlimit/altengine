@@ -439,8 +439,9 @@ const ae = new AltEngine({ auth });
 const { documents } = await ae.datastore("myapp").query("posts", { limit: 20 });
 ```
 
-Also available: `signUp`, `passwordlessStart`/`passwordlessVerify` (emailed
-one-time code), `passwordResetStart`/`passwordResetVerify`, `me`, `refresh`, and
+Also available: `signUp`, `createAccount` (sign-up that also reports when no session
+was issued: password sign-in off, so a code was emailed, or email verification required),
+`passwordlessStart`/`passwordlessVerify` (emailed one-time code or magic link), `passwordResetStart`/`passwordResetVerify`, `me`, `refresh`, and
 `signOut`. `auth.onChange(fn)` fires on sign-in/sign-out so your UI can react, and
 `auth.user` / `auth.isSignedIn` survive a page reload.
 
