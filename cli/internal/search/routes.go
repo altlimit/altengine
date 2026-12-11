@@ -27,6 +27,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	i := p + "/ns/{ns}/idx"
 	mux.HandleFunc("GET "+i, common.Wrap(h.listIndexes))
 	mux.HandleFunc("GET "+i+"/{index}/schema", common.Wrap(h.schema))
+	mux.HandleFunc("GET "+i+"/{index}/stats", common.Wrap(h.stats))
 	mux.HandleFunc("DELETE "+i+"/{index}", common.Wrap(h.dropIndex))
 	mux.HandleFunc("POST "+i+"/{index}/documents", common.Wrap(h.putDocs))
 	mux.HandleFunc("POST "+i+"/{index}/documents/get", common.Wrap(h.batchGet))
@@ -139,6 +140,19 @@ func (h *Handler) schema(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	common.WriteJSON(w, 200, map[string]any{"name": r.PathValue("index"), "namespace": decodeNs(r.PathValue("ns")), "fields": sc})
+	return nil
+}
+
+func (h *Handler) stats(w http.ResponseWriter, r *http.Request) error {
+	store, err := h.resolve(r, auth.Read)
+	if err != nil {
+		return err
+	}
+	st, err := store.Stats(r.PathValue("index"))
+	if err != nil {
+		return err
+	}
+	common.WriteJSON(w, 200, st)
 	return nil
 }
 

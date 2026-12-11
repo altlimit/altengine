@@ -140,4 +140,13 @@ class SearchIndex
     {
         return $this->http->request('GET', "{$this->path}/schema");
     }
+
+    /**
+     * The index's document_count and size_bytes (the stored size stored data
+     * is billed on). An index that doesn't exist throws NOT_FOUND.
+     */
+    public function stats(): array
+    {
+        return $this->http->request('GET', "{$this->path}/stats");
+    }
 }

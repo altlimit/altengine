@@ -358,3 +358,25 @@ func TestDatastoreNamespaces(t *testing.T) {
 		}
 	}
 }
+
+func TestDatastoreNamespaceStats(t *testing.T) {
+	ns := client().Datastore(uniq("sdk-conf")).WithNamespace(uniq("stats"))
+	var apiErr *altengine.APIError
+	if _, err := ns.Stats(ctx(t)); !errors.As(err, &apiErr) || apiErr.Code != "NOT_FOUND" {
+		t.Fatalf("stats of a missing namespace: %v, want NOT_FOUND", err)
+	}
+	for _, col := range []string{"users", "orders"} {
+		if _, err := ns.PutMulti(ctx(t), col, []altengine.PutDocument{{Key: "a", Data: map[string]any{"x": 1}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := ns.Stats(ctx(t))
+	if err != nil || st.DocumentCount == nil || *st.DocumentCount != 2 || st.SizeBytes <= 0 || st.CreatedAt <= 0 {
+		t.Fatalf("stats=%+v err=%v", st, err)
+	}
+	if destructiveOk() {
+		if _, err := ns.DeleteNamespace(ctx(t), ns.Namespace); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

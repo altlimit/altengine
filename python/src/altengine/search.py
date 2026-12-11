@@ -123,6 +123,11 @@ class SearchIndex:
         has been indexed with."""
         return self._http.request("GET", f"{self._path}/schema")
 
+    def stats(self) -> Dict[str, Any]:
+        """The index's ``document_count`` and ``size_bytes`` (the stored size
+        stored data is billed on). Raises ``NOT_FOUND`` if it doesn't exist."""
+        return self._http.request("GET", f"{self._path}/stats")
+
 
 class AsyncSearchClient:
     """Async twin of :class:`SearchClient`."""
@@ -215,3 +220,6 @@ class AsyncSearchIndex:
 
     async def schema(self) -> Dict[str, Any]:
         return await self._http.request("GET", f"{self._path}/schema")
+
+    async def stats(self) -> Dict[str, Any]:
+        return await self._http.request("GET", f"{self._path}/stats")

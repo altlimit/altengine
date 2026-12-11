@@ -7,6 +7,10 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
 
 ### Emulator
 
+- `GET /v1/search/{instance}/ns/{ns}/idx/{index}/stats` and
+  `GET /v1/datastore/{instance}/ns/{ns}/stats` report a document count and stored size, with the
+  MCP tools `search_get_stats` and `datastore_get_stats`. The size follows the data but is not the
+  number of bytes the hosted service reports.
 - Auth: `passwordEnabled` (default on; off closes `/signin` and password reset, and sign-up
   takes no password and issues a sign-in code instead), `magicLinkEnabled` + `magicLinkUrl`
   (the sign-in link is printed to the log beside the code), and `allowedEmailDomains`
@@ -15,6 +19,8 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
 
 ### SDKs
 
+- All SDKs: `stats()` (`Stats` in Go) on a search index and on a datastore client, for its document
+  count and stored size.
 - JS: `auth.createAccount(fields)` resolves to `signed_in`, `signin_code_sent` or
   `verification_required`. `signUp` rejects, rather than storing an empty session, when the
   sign-up issued no tokens. `AuthConfig.methods` gains `magic_link`.

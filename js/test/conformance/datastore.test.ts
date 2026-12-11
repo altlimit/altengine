@@ -156,6 +156,18 @@ describe("datastore transactions & indexes", () => {
 });
 
 describe("datastore namespaces", () => {
+  it("stats count a namespace's documents and bytes", async () => {
+    const ns = db.withNamespace(uniq("stats"));
+    await expect(ns.stats()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await ns.put("users", [{ key: "a", data: { x: 1 } }]);
+    await ns.put("orders", [{ key: "a", data: { x: 1 } }]);
+    const stats = await ns.stats();
+    expect(stats).toMatchObject({ namespace: ns.namespace, document_count: 2 });
+    expect(stats.size_bytes).toBeGreaterThan(0);
+    expect(stats.created_at).toBeGreaterThan(0);
+    if (destructiveOk()) await db.namespaces.delete(ns.namespace);
+  });
+
   it("namespaces are isolated and listable", async () => {
     const other = db.withNamespace(uniq("other"));
     await other.put("todos", [{ key: "only-here", data: { a: 1 } }]);

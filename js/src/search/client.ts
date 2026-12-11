@@ -1,6 +1,7 @@
 import { Http, seg, nsSeg } from "../http.js";
 import type {
   IndexSchema,
+  IndexStats,
   IndexesPage,
   IndexInfo,
   ListDocumentsOptions,
@@ -180,5 +181,10 @@ export class SearchIndex {
   /** The index's union field schema. */
   async schema(): Promise<IndexSchema> {
     return this.http.request("GET", `${this.path}/schema`);
+  }
+
+  /** The index's document count and stored size. Throws `NOT_FOUND` if it doesn't exist. */
+  async stats(): Promise<IndexStats> {
+    return this.http.request("GET", `${this.path}/stats`);
   }
 }

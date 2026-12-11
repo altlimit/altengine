@@ -194,6 +194,16 @@ class Datastore
         return $res['deleted'];
     }
 
+    /**
+     * This namespace's document_count and size_bytes (the stored size stored
+     * data is billed on). document_count is null on a Large capacity instance.
+     * A namespace that doesn't exist throws NOT_FOUND.
+     */
+    public function stats(): array
+    {
+        return $this->http->request('GET', "{$this->ns}/stats");
+    }
+
     // --- namespaces (instance-wide, not bound to this client's namespace) ---
 
     /**

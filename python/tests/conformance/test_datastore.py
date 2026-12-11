@@ -130,6 +130,19 @@ class TestTransactionsAndIndexes:
 
 
 class TestNamespaces:
+    def test_stats(self, db, destructive_ok):
+        ns = db.with_namespace(uniq("stats"))
+        with pytest.raises(AltEngineError) as e:
+            ns.stats()
+        assert e.value.code == "NOT_FOUND"
+        ns.put("users", [{"key": "a", "data": {"x": 1}}])
+        ns.put("orders", [{"key": "a", "data": {"x": 1}}])
+        stats = ns.stats()
+        assert stats["namespace"] == ns.namespace
+        assert stats["document_count"] == 2 and stats["size_bytes"] > 0 and stats["created_at"] > 0
+        if destructive_ok:
+            db.delete_namespace(ns.namespace)
+
     def test_isolated_listable_deletable(self, db, destructive_ok):
         other = db.with_namespace(uniq("other"))
         other.put("todos", [{"key": "only-here", "data": {"a": 1}}])

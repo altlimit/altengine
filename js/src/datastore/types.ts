@@ -136,6 +136,17 @@ export interface NamespaceInfo {
   created_at: number;
 }
 
+/** A namespace's current size. */
+export interface NamespaceStats {
+  namespace: string;
+  created_at: number;
+  /** Across every collection. Null on a Large capacity instance, which keeps no count; above
+   *  10,000 documents it can be a few minutes old. */
+  document_count: number | null;
+  /** Stored size, indexes included: what stored data is billed on. */
+  size_bytes: number;
+}
+
 /** One page of an instance's namespaces, newest first. */
 export interface NamespacesPage {
   namespaces: NamespaceInfo[];

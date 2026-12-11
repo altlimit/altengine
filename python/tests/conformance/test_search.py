@@ -98,6 +98,14 @@ class TestIndexManagement:
         assert schema["name"] == "products"
         assert "number" in schema["fields"]["price"]
 
+    def test_stats(self, s, idx):
+        stats = idx.stats()
+        assert stats["name"] == "products"
+        assert stats["document_count"] > 0 and stats["size_bytes"] > 0 and stats["created_at"] > 0
+        with pytest.raises(AltEngineError) as e:
+            s.index(uniq("missing")).stats()
+        assert e.value.code == "NOT_FOUND"
+
     def test_namespace_isolation_and_listing(self, s, idx, destructive_ok):
         other = s.with_namespace(uniq("ns"))
         other.index("products").put([{"id": "only", "fields": [{"name": "title", "type": "text", "value": "hidden"}]}])

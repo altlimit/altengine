@@ -341,6 +341,46 @@ func (s *Store) DropIndex(name string) (bool, error) {
 	return true, nil
 }
 
+// IndexStats is one index's document count and stored size — the hosted response's shape.
+type IndexStats struct {
+	Name          string `json:"name"`
+	Namespace     string `json:"namespace"`
+	CreatedAt     int64  `json:"created_at"`
+	DocumentCount int64  `json:"document_count"`
+	SizeBytes     int64  `json:"size_bytes"`
+}
+
+// Stats reports an index's documents and the bytes its tables take. The emulator keeps every
+// index of a namespace in one database, so the size is summed over this index's own pages. It
+// follows the data the way the hosted figure does, but is not the same number of bytes.
+func (s *Store) Stats(name string) (*IndexStats, error) {
+	if err := validateIndexName(name); err != nil {
+		return nil, err
+	}
+	ix, err := s.getIndex(name)
+	if err != nil {
+		return nil, err
+	}
+	if ix == nil {
+		return nil, common.NotFound("index not found")
+	}
+	out := &IndexStats{Name: name, Namespace: s.namespace}
+	if err := s.db.QueryRow(`SELECT created FROM _indexes WHERE id=?`, ix.id).Scan(&out.CreatedAt); err != nil {
+		return nil, err
+	}
+	if err := s.db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM %s_docs`, ix.prefix)).Scan(&out.DocumentCount); err != nil {
+		return nil, err
+	}
+	// The escaped underscore keeps ix1 from matching ix10's tables.
+	own := ix.prefix + `\_%`
+	err = s.db.QueryRow(`SELECT COALESCE(SUM(pgsize), 0) FROM dbstat WHERE name LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\'`,
+		own, `sqlite\_autoindex\_`+own).Scan(&out.SizeBytes)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // Schema returns the union field schema (name -> list of types).
 func (s *Store) Schema(name string) (map[string][]string, error) {
 	ix, err := s.getIndex(name)

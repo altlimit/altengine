@@ -137,6 +137,20 @@ final class SearchTest extends ConformanceTestCase
         $this->assertContains('number', $schema['fields']['price']);
     }
 
+    public function testStats(): void
+    {
+        $stats = self::$idx->stats();
+        $this->assertSame('products', $stats['name']);
+        $this->assertGreaterThan(0, $stats['document_count']);
+        $this->assertGreaterThan(0, $stats['size_bytes']);
+        try {
+            self::$s->index(self::uniq('missing'))->stats();
+            $this->fail('stats of a missing index must throw');
+        } catch (AltEngineError $e) {
+            $this->assertSame('NOT_FOUND', $e->errorCode);
+        }
+    }
+
     public function testNamespaceIsolationAndListing(): void
     {
         $other = self::$s->withNamespace(self::uniq('ns'));

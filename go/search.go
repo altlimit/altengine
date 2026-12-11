@@ -280,6 +280,16 @@ type IndexSchema struct {
 	Fields    map[string][]string `json:"fields"`
 }
 
+// IndexStats is an index's current size.
+type IndexStats struct {
+	Name          string `json:"name"`
+	Namespace     string `json:"namespace"`
+	CreatedAt     int64  `json:"created_at"`
+	DocumentCount int64  `json:"document_count"`
+	// SizeBytes is the stored size, search structures included — what stored data is billed on.
+	SizeBytes int64 `json:"size_bytes"`
+}
+
 // ListDocumentsOptions pages through an index's documents in id order
 // (keyset pagination).
 type ListDocumentsOptions struct {
@@ -535,6 +545,16 @@ func (i *SearchIndex) ListAllDocuments(ctx context.Context, limit int) iter.Seq2
 			opts.ExcludeStart = true
 		}
 	}
+}
+
+// Stats returns the index's document count and stored size. An index that does
+// not exist is a NOT_FOUND error.
+func (i *SearchIndex) Stats(ctx context.Context) (*IndexStats, error) {
+	var out IndexStats
+	if err := i.s.http.do(ctx, request{method: "GET", path: i.path + "/stats"}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // Schema returns the index's union field schema.

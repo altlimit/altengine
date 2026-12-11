@@ -7,6 +7,7 @@ import type {
   IndexSpec,
   Key,
   NamespacesPage,
+  NamespaceStats,
   PutDocument,
   QueryRequest,
   QueryResult,
@@ -109,6 +110,11 @@ export class DatastoreClient {
    * automatically (increments would double-apply); a failed `check` throws a 409. */
   async transaction(operations: TxnOp[]): Promise<TransactionResult> {
     return this.http.request("POST", `${this.nsBase}/transaction`, { body: { operations }, retry: false });
+  }
+
+  /** This namespace's document count and stored size. Throws `NOT_FOUND` if it doesn't exist. */
+  async stats(): Promise<NamespaceStats> {
+    return this.http.request("GET", `${this.nsBase}/stats`);
   }
 
   readonly indexes = {

@@ -164,6 +164,16 @@ export interface ListDocumentsOptions {
   limit?: number;
 }
 
+/** An index's current size. */
+export interface IndexStats {
+  name: string;
+  namespace: string;
+  created_at: number;
+  document_count: number;
+  /** Stored size, search structures included: what stored data is billed on. */
+  size_bytes: number;
+}
+
 /** The union schema of an index: for every field name, the types it has been
  * indexed with. */
 export interface IndexSchema {

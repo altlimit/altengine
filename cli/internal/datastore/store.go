@@ -115,6 +115,41 @@ func (m *Manager) Namespaces(instanceID string) []string {
 	return out
 }
 
+// NamespaceStats is one namespace's document count and stored size — the hosted response's shape.
+type NamespaceStats struct {
+	Namespace     string `json:"namespace"`
+	CreatedAt     int64  `json:"created_at"`
+	DocumentCount int64  `json:"document_count"`
+	SizeBytes     int64  `json:"size_bytes"`
+}
+
+// Stats reports a namespace's documents across its collections and its database size. A
+// namespace that does not exist is refused, not created.
+func (m *Manager) Stats(instanceID, namespace string) (*NamespaceStats, error) {
+	if err := common.ValidateNamespace(namespace); err != nil {
+		return nil, err
+	}
+	for _, e := range m.NamespaceEntries(instanceID) {
+		if e.Namespace != namespace {
+			continue
+		}
+		db, err := m.handle(instanceID, namespace)
+		if err != nil {
+			return nil, err
+		}
+		out := &NamespaceStats{Namespace: namespace, CreatedAt: e.Created}
+		if err := db.QueryRow(`SELECT COUNT(*) FROM docs`).Scan(&out.DocumentCount); err != nil {
+			return nil, err
+		}
+		err = db.QueryRow(`SELECT page_count * page_size FROM pragma_page_count, pragma_page_size`).Scan(&out.SizeBytes)
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	return nil, common.NotFound("namespace not found")
+}
+
 // Drop deletes a namespace: closes its handle, forgets it, and (in file mode)
 // removes the database file. Returns whether the namespace existed.
 func (m *Manager) Drop(instanceID, namespace string) (bool, error) {

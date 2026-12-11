@@ -179,6 +179,20 @@ final class DatastoreTest extends ConformanceTestCase
         $this->assertContains($a['id'], $ids);
     }
 
+    public function testNamespaceStats(): void
+    {
+        $ns = self::$db->withNamespace(self::uniq('stats'));
+        $ns->put('users', [['key' => 'a', 'data' => ['x' => 1]]]);
+        $ns->put('orders', [['key' => 'a', 'data' => ['x' => 1]]]);
+        $stats = $ns->stats();
+        $this->assertSame($ns->namespace, $stats['namespace']);
+        $this->assertSame(2, $stats['document_count']);
+        $this->assertGreaterThan(0, $stats['size_bytes']);
+        if (self::destructiveOk()) {
+            self::$db->deleteNamespace($ns->namespace);
+        }
+    }
+
     public function testNamespacesIsolatedListableDeletable(): void
     {
         $other = self::$db->withNamespace(self::uniq('other'));

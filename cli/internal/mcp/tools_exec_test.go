@@ -294,6 +294,14 @@ func TestDatastoreAndSearchToolsRoundTrip(t *testing.T) {
 	if res, _ := page["results"].([]any); len(res) != 1 {
 		t.Fatalf("search_query without a limit = %v, want the match", page)
 	}
+	dsStats := runTool(t, h, "datastore_get_stats", map[string]any{"instance": "appdb"})
+	if dsStats["document_count"].(float64) != 1 || dsStats["size_bytes"].(float64) <= 0 {
+		t.Fatalf("datastore_get_stats = %v, want 1 document and a size", dsStats)
+	}
+	srStats := runTool(t, h, "search_get_stats", map[string]any{"instance": "idx", "index": "products"})
+	if srStats["document_count"].(float64) != 1 || srStats["size_bytes"].(float64) <= 0 {
+		t.Fatalf("search_get_stats = %v, want 1 document and a size", srStats)
+	}
 	if _, isErr := toolText(t, h, "search_delete_documents", map[string]any{
 		"instance": "idx", "index": "products", "ids": []any{"p1"},
 	}); !isErr {

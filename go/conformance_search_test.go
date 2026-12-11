@@ -296,6 +296,17 @@ func TestSearchIndexManagement(t *testing.T) {
 		}
 	})
 
+	t.Run("stats count documents and bytes", func(t *testing.T) {
+		st, err := idx.Stats(ctx(t))
+		if err != nil || st.Name != "products" || st.DocumentCount < 1 || st.SizeBytes <= 0 || st.CreatedAt <= 0 {
+			t.Fatalf("stats=%+v err=%v", st, err)
+		}
+		var apiErr *altengine.APIError
+		if _, err := s.Index(uniq("missing")).Stats(ctx(t)); !errors.As(err, &apiErr) || apiErr.Code != "NOT_FOUND" {
+			t.Fatalf("stats of a missing index: %v, want NOT_FOUND", err)
+		}
+	})
+
 	t.Run("namespaces are isolated and listable", func(t *testing.T) {
 		other := s.WithNamespace(uniq("ns"))
 		if _, err := other.Index("products").Put(ctx(t), []altengine.SearchDocument{

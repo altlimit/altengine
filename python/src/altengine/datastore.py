@@ -112,6 +112,12 @@ class DatastoreClient:
         res = self._http.request("DELETE", f"{self._ns}/col/{seg(collection)}/indexes/{index_id}")
         return res["deleted"]
 
+    def stats(self) -> Dict[str, Any]:
+        """This namespace's ``document_count`` and ``size_bytes`` (the stored size
+        stored data is billed on). ``document_count`` is ``None`` on a Large capacity
+        instance. Raises ``NOT_FOUND`` if the namespace doesn't exist."""
+        return self._http.request("GET", f"{self._ns}/stats")
+
     # --- namespaces (instance-wide, not bound to this client's namespace) ---
 
     def list_namespaces(
@@ -199,6 +205,9 @@ class AsyncDatastoreClient:
     async def delete_index(self, collection: str, index_id: int) -> bool:
         res = await self._http.request("DELETE", f"{self._ns}/col/{seg(collection)}/indexes/{index_id}")
         return res["deleted"]
+
+    async def stats(self) -> Dict[str, Any]:
+        return await self._http.request("GET", f"{self._ns}/stats")
 
     async def list_namespaces(
         self, q: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None

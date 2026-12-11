@@ -46,6 +46,28 @@ func init() {
 			},
 		},
 		tool{
+			name:  "search_get_stats",
+			title: "Get a search index's size",
+			description: "One index's current document count and stored size in bytes — the size its storage is billed on when hosted. " +
+				"These are live figures, not a monthly total. The emulator's size follows the data but is not the hosted number of bytes.",
+			required: []string{"instance", "index"},
+			props: map[string]any{
+				"instance":  instanceArg,
+				"namespace": nsArg,
+				"index":     map[string]any{"type": "string", "description": "Index name (see search_list_indexes)."},
+			},
+			annotations: readOnly,
+			run: func(h *Handler, r *http.Request, args map[string]any) (any, error) {
+				in, err := h.instanceOf("search", argString(args, "instance"))
+				if err != nil {
+					return nil, err
+				}
+				path := fmt.Sprintf("/v1/search/%s/ns/%s/idx/%s/stats",
+					url.PathEscape(in.Name), nsSegment(args), url.PathEscape(argString(args, "index")))
+				return h.serveInternal(r, http.MethodGet, path, nil)
+			},
+		},
+		tool{
 			name:  "search_get_documents",
 			title: "Fetch search documents by id",
 			description: "Fetch indexed documents by their exact ids. Use this when you already know the id — it is a direct lookup, so " +
@@ -92,6 +114,23 @@ func init() {
 				}
 				path := fmt.Sprintf("/v1/datastore/%s/ns/%s/col/%s/indexes",
 					url.PathEscape(in.Name), nsSegment(args), url.PathEscape(argString(args, "collection")))
+				return h.serveInternal(r, http.MethodGet, path, nil)
+			},
+		},
+		tool{
+			name:  "datastore_get_stats",
+			title: "Get a datastore namespace's size",
+			description: "One namespace's current document count and stored size in bytes — the size its storage is billed on when hosted. " +
+				"These are live figures, not a monthly total. The emulator's size follows the data but is not the hosted number of bytes.",
+			required:    []string{"instance"},
+			props:       map[string]any{"instance": instanceArg, "namespace": nsArg},
+			annotations: readOnly,
+			run: func(h *Handler, r *http.Request, args map[string]any) (any, error) {
+				in, err := h.instanceOf("datastore", argString(args, "instance"))
+				if err != nil {
+					return nil, err
+				}
+				path := fmt.Sprintf("/v1/datastore/%s/ns/%s/stats", url.PathEscape(in.Name), nsSegment(args))
 				return h.serveInternal(r, http.MethodGet, path, nil)
 			},
 		},

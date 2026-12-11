@@ -127,6 +127,15 @@ describe("search index management", () => {
     expect(schema.fields.price).toContain("number");
   });
 
+  it("stats count documents and bytes", async () => {
+    const stats = await idx.stats();
+    expect(stats.name).toBe("products");
+    expect(stats.document_count).toBeGreaterThan(0);
+    expect(stats.size_bytes).toBeGreaterThan(0);
+    expect(stats.created_at).toBeGreaterThan(0);
+    await expect(s.index(uniq("missing")).stats()).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
   it("namespaces are isolated", async () => {
     const other = s.withNamespace(uniq("ns"));
     await other.index("products").put([{ id: "only", fields: [{ name: "title", type: "text", value: "hidden" }] }]);

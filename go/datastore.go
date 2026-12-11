@@ -455,6 +455,27 @@ func (d *Datastore) ListNamespaces(ctx context.Context, opts ListOptions) (*Data
 	return &out, nil
 }
 
+// NamespaceStats is a namespace's current size.
+type NamespaceStats struct {
+	Namespace string `json:"namespace"`
+	CreatedAt int64  `json:"created_at"`
+	// DocumentCount covers every collection. Nil on a Large capacity instance, which keeps no
+	// count; above 10,000 documents it can be a few minutes old.
+	DocumentCount *int64 `json:"document_count"`
+	// SizeBytes is the stored size, indexes included — what stored data is billed on.
+	SizeBytes int64 `json:"size_bytes"`
+}
+
+// Stats returns this namespace's document count and stored size. A namespace
+// that does not exist is a NOT_FOUND error.
+func (d *Datastore) Stats(ctx context.Context) (*NamespaceStats, error) {
+	var out NamespaceStats
+	if err := d.http.do(ctx, request{method: "GET", path: d.nsBase + "/stats"}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // DeleteNamespace deletes a namespace and everything in it. Requires a full
 // grant.
 func (d *Datastore) DeleteNamespace(ctx context.Context, namespace string) (bool, error) {

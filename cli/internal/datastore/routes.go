@@ -42,6 +42,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	p := "/v1/datastore/{instance}"
 	i := p + "/ns/{ns}/col"
 	mux.HandleFunc("GET "+p+"/ns", common.Wrap(h.listNamespaces))
+	mux.HandleFunc("GET "+p+"/ns/{ns}/stats", common.Wrap(h.namespaceStats))
 	mux.HandleFunc("DELETE "+p+"/ns/{ns}", common.Wrap(h.deleteNamespace))
 	mux.HandleFunc("POST "+p+"/ns/{ns}/transaction", common.Wrap(h.transaction))
 	mux.HandleFunc("POST "+i+"/{collection}/documents", common.Wrap(h.putDocs))
@@ -161,6 +162,28 @@ func (h *Handler) listNamespaces(w http.ResponseWriter, r *http.Request) error {
 		cursor = common.EncodeListCursor(last.Created, last.Namespace)
 	}
 	common.WriteJSON(w, 200, map[string]any{"namespaces": matched, "has_more": hasMore, "cursor": cursor})
+	return nil
+}
+
+func (h *Handler) namespaceStats(w http.ResponseWriter, r *http.Request) error {
+	name := r.PathValue("instance")
+	id, user, err := h.Ident.ResolveRequest(r, h.Auth)
+	if err != nil {
+		return err
+	}
+	if err := auth.Require(id, "datastore", name, auth.Read); err != nil {
+		return err
+	}
+	if err := backendOnly(user, "reading namespace stats"); err != nil {
+		return err
+	}
+	// Not h.resolve: opening the store would create the namespace being asked about.
+	inst := h.Reg.GetOrCreate("datastore", name)
+	st, err := h.Mgr.Stats(inst.ID, decodeNs(r.PathValue("ns")))
+	if err != nil {
+		return err
+	}
+	common.WriteJSON(w, 200, st)
 	return nil
 }
 
