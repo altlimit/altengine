@@ -25,6 +25,8 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
 
 ### SDKs
 
+- Go and JS: a search response carries `facets_exact` / `sort_exact` (`FacetsExact`, `SortExact` in
+  Go) when the hosted service estimated the facet counts or sorted only the top matches by rank.
 - All SDKs: `stats()` (`Stats` in Go) on a search index and on a datastore client, for its document
   count and stored size.
 - All SDKs: `usage()` (`Usage` in Go) on a search and a datastore client, for a month's usage by

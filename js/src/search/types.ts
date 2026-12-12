@@ -91,7 +91,8 @@ export interface SearchRequest {
   ids_only?: boolean;
   returned_fields?: string[];
   sort?: SortSpec[];
-  /** Cap on documents examined for sorting (default 1000, max 10000). */
+  /** Sort only the top N matches by rank (max 10000). Omitted, a field sort orders every match;
+   *  `_score`, `scorer` and `collapse` use the top 1000. */
   sort_limit?: number;
   scorer?: "match" | "rescore";
   /** Auto-discover the top-N facets over matching documents. */
@@ -100,7 +101,7 @@ export interface SearchRequest {
   facets?: string[];
   facet_value_limit?: number;
   facet_refinements?: FacetRefinement[];
-  /** Matching docs examined for facet counts (max 10000). */
+  /** Count facets over only the top N matches by rank (max 10000). Omitted, every match counts. */
   facet_depth?: number;
   /** Count accuracy cap — `total_hits` is exact up to this (default 20, max 10000). */
   total_hits_accuracy?: number;
@@ -146,6 +147,10 @@ export interface SearchResponse {
   /** Present iff more pages exist. */
   cursor?: string;
   facets?: FacetResult[];
+  /** Present, and false, when the facet counts are estimates scaled up from a sample. */
+  facets_exact?: false;
+  /** Present, and false, when only the top matches by rank were sorted, not every match. */
+  sort_exact?: false;
   /** Free-form data attached by matching query rules. */
   rule_data?: unknown[];
   usage: SearchCallUsage;

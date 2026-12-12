@@ -145,7 +145,7 @@ you did not grant is ABSENT from env — a missing grant shows up as "env.datast
 undefined", not as a permission error.
 
   env.datastore.put(target, collection, [{data}]) / .get / .query / .delete / .transaction
-  env.search.put(target, index, docs) / .search(target, index, request)
+  env.search.index(target, index, docs) / .search(target, index, request) / .get / .delete
   env.auth / env.channel similarly; target is {instance, namespace?}
   env.tasks.add(t, queue, task | [tasks])  write — task: {payload, name?, delay? | runAt?, target?, params?}
             .get(t, id) / .list(t, queue, {state, cursor, limit, name})            read

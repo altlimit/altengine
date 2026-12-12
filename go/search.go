@@ -186,7 +186,8 @@ type SearchRequest struct {
 	IDsOnly        bool       `json:"ids_only,omitempty"`
 	ReturnedFields []string   `json:"returned_fields,omitempty"`
 	Sort           []SortSpec `json:"sort,omitempty"`
-	// SortLimit caps documents examined for sorting (default 1000, max 10000).
+	// SortLimit sorts only the top N matches by rank (max 10000). Unset, a field sort orders
+	// every match; _score, Scorer and Collapse use the top 1000.
 	SortLimit int `json:"sort_limit,omitempty"`
 	// Scorer is "match" or "rescore".
 	Scorer string `json:"scorer,omitempty"`
@@ -196,7 +197,8 @@ type SearchRequest struct {
 	Facets           []string          `json:"facets,omitempty"`
 	FacetValueLimit  int               `json:"facet_value_limit,omitempty"`
 	FacetRefinements []FacetRefinement `json:"facet_refinements,omitempty"`
-	// FacetDepth is the matching docs examined for facet counts (max 10000).
+	// FacetDepth counts facets over only the top N matches by rank (max 10000). Unset, every
+	// match counts.
 	FacetDepth int `json:"facet_depth,omitempty"`
 	// TotalHitsAccuracy caps counting cost — total_hits is exact up to this
 	// (default 20, max 10000).
@@ -280,6 +282,10 @@ type SearchResponse struct {
 	// Cursor is present iff more pages exist.
 	Cursor string        `json:"cursor,omitempty"`
 	Facets []FacetResult `json:"facets,omitempty"`
+	// FacetsExact is set, and false, when the facet counts are estimates scaled up from a sample.
+	FacetsExact *bool `json:"facets_exact,omitempty"`
+	// SortExact is set, and false, when only the top matches by rank were sorted, not every match.
+	SortExact *bool `json:"sort_exact,omitempty"`
 	// RuleData is free-form data attached by matching query rules.
 	RuleData []any `json:"rule_data,omitempty"`
 	// Usage is what this search was billed.
