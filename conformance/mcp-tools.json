@@ -6,6 +6,10 @@
     "hosted tool set changes."
   ],
   "tools": [
+    "admin_check_app", "admin_close_org", "admin_cron_health", "admin_delete_org", "admin_get_org",
+    "admin_list_apps", "admin_list_orgs", "admin_list_schedule_pauses", "admin_overview",
+    "admin_reopen_org", "admin_resume_org_mail", "admin_resume_schedule", "admin_set_app_status",
+    "admin_set_org_limits", "admin_set_schedule_pausing", "admin_suspend_org",
     "auth_create_user", "auth_delete_user", "auth_disable_user", "auth_get_rules",
     "auth_issue_signin_code", "auth_list_users", "auth_set_rules", "auth_set_user_claims",
     "automation_delete_schedule", "automation_exec", "automation_get_agent", "automation_get_capture",
@@ -55,6 +59,22 @@
     "workflow_start"
   ],
   "not_emulated": {
+    "admin_check_app": "platform staff only; administers the hosted platform",
+    "admin_close_org": "platform staff only; administers the hosted platform",
+    "admin_cron_health": "platform staff only; administers the hosted platform",
+    "admin_delete_org": "platform staff only; administers the hosted platform",
+    "admin_get_org": "platform staff only; administers the hosted platform",
+    "admin_list_apps": "platform staff only; administers the hosted platform",
+    "admin_list_orgs": "platform staff only; administers the hosted platform",
+    "admin_list_schedule_pauses": "platform staff only; administers the hosted platform",
+    "admin_overview": "platform staff only; administers the hosted platform",
+    "admin_reopen_org": "platform staff only; administers the hosted platform",
+    "admin_resume_org_mail": "platform staff only; administers the hosted platform",
+    "admin_resume_schedule": "platform staff only; administers the hosted platform",
+    "admin_set_app_status": "platform staff only; administers the hosted platform",
+    "admin_set_org_limits": "platform staff only; administers the hosted platform",
+    "admin_set_schedule_pausing": "platform staff only; administers the hosted platform",
+    "admin_suspend_org": "platform staff only; administers the hosted platform",
     "auth_issue_signin_code": "not implemented in the emulator yet",
     "automation_activate_script": "automation runs on enrolled machines; the emulator has none",
     "automation_capture": "a capture is recorded on an enrolled machine; the emulator has none",
