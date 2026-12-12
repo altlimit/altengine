@@ -115,6 +115,10 @@ foreach ($idx->searchAll('shoes') as $hit) {   // cursor-paged
 }
 ```
 
+A search and `listDocuments` return `usage`, what the call was billed: `queries`, `reads` and
+`rows_written`. `put`, `get` and `delete` set it in a second argument:
+`$idx->put($docs, $usage)`. The emulator reports zeros.
+
 ## Channels
 
 Server side — mint subscriber tokens, publish, read presence:

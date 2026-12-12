@@ -140,6 +140,10 @@ const res = await idx.search({
 for await (const hit of idx.searchAll({ query: "shoes" })) { /* cursor-paged */ }
 ```
 
+`put`, `delete`, `search` and `listDocuments` return `usage`, what the call was billed:
+`{ queries, reads, rows_written }`. `get` returns only documents, so it takes a callback:
+`idx.get("p1", { onUsage: (usage) => … })`. The emulator reports zeros.
+
 ## Channels
 
 Server side — mint subscriber tokens, publish, read presence:

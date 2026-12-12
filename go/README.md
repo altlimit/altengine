@@ -111,6 +111,17 @@ for hit, err := range idx.SearchAll(ctx, altengine.SearchRequest{Query: "shoes"}
 }
 ```
 
+`res.Usage` is what that search was billed. To add up what several calls were billed, whatever
+they return, make them with a `WithUsage` context (the emulator reports zeros):
+
+```go
+var used altengine.CallUsage
+ctx = altengine.WithUsage(ctx, &used)
+_, err = idx.Put(ctx, docs)
+_, err = idx.Search(ctx, req)
+// used.Queries, used.Reads, used.RowsWritten
+```
+
 A zero or false field is not sent, so three fields stand in for those wire values:
 
 | Field | Sends |

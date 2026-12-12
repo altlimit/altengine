@@ -6,6 +6,7 @@ import type {
   IndexesPage,
   IndexInfo,
   ListDocumentsOptions,
+  SearchCallUsage,
   SearchDocument,
   SearchHit,
   SearchRequest,
@@ -103,29 +104,34 @@ export class SearchIndex {
 
   /** Upsert up to 200 documents; returns their ids in order (server-assigned when
    * a document omits `id`). */
-  async put(documents: SearchDocument[]): Promise<{ ids: string[] }> {
+  async put(documents: SearchDocument[]): Promise<{ ids: string[]; usage: SearchCallUsage }> {
     return this.http.request("POST", `${this.path}/documents`, { body: { documents } });
   }
 
   /** Fetch one document (`null` when missing), or — passed an array — up to 200
    * documents in one round trip, order-preserving with `null` placeholders for
-   * missing ids. Both forms ride the batch endpoint. */
-  async get(id: string): Promise<SearchDocument | null>;
-  async get(ids: string[]): Promise<(SearchDocument | null)[]>;
-  async get(idOrIds: string | string[]): Promise<SearchDocument | null | (SearchDocument | null)[]> {
+   * missing ids. Both forms ride the batch endpoint. `onUsage` is called with what the
+   * call was billed. */
+  async get(id: string, opts?: { onUsage?: (usage: SearchCallUsage) => void }): Promise<SearchDocument | null>;
+  async get(ids: string[], opts?: { onUsage?: (usage: SearchCallUsage) => void }): Promise<(SearchDocument | null)[]>;
+  async get(
+    idOrIds: string | string[],
+    opts: { onUsage?: (usage: SearchCallUsage) => void } = {}
+  ): Promise<SearchDocument | null | (SearchDocument | null)[]> {
     const ids = Array.isArray(idOrIds) ? idOrIds : [idOrIds];
-    const res = await this.http.request<{ documents: SearchDocument[] }>(
+    const res = await this.http.request<{ documents: SearchDocument[]; usage?: SearchCallUsage }>(
       "POST",
       `${this.path}/documents/get`,
       { body: { ids } }
     );
+    if (res.usage) opts.onUsage?.(res.usage);
     const byId = new Map(res.documents.map((d) => [d.id, d]));
     const docs = ids.map((id) => byId.get(id) ?? null);
     return Array.isArray(idOrIds) ? docs : docs[0]!;
   }
 
   /** Delete up to 200 documents by id; missing ids are no-ops. Requires `full`. */
-  async delete(ids: string[]): Promise<{ deleted: number }> {
+  async delete(ids: string[]): Promise<{ deleted: number; usage: SearchCallUsage }> {
     return this.http.request("POST", `${this.path}/documents/delete`, { body: { ids } });
   }
 
@@ -158,11 +164,11 @@ export class SearchIndex {
   }
 
   /** One page of documents in id order (keyset pagination via `start_id`). */
-  async listDocuments(opts: ListDocumentsOptions & { ids_only?: false }): Promise<{ documents: SearchDocument[] }>;
-  async listDocuments(opts: ListDocumentsOptions & { ids_only: true }): Promise<{ ids: string[] }>;
+  async listDocuments(opts: ListDocumentsOptions & { ids_only?: false }): Promise<{ documents: SearchDocument[]; usage: SearchCallUsage }>;
+  async listDocuments(opts: ListDocumentsOptions & { ids_only: true }): Promise<{ ids: string[]; usage: SearchCallUsage }>;
   async listDocuments(
     opts: ListDocumentsOptions & { ids_only?: boolean } = {}
-  ): Promise<{ documents?: SearchDocument[]; ids?: string[] }> {
+  ): Promise<{ documents?: SearchDocument[]; ids?: string[]; usage: SearchCallUsage }> {
     return this.http.request("GET", `${this.path}/documents`, {
       query: {
         start_id: opts.start_id,

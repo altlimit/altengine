@@ -21,12 +21,18 @@ class SearchIndex
      * Upsert up to 200 documents (see the F field builders). Returns their
      * ids in order (server-assigned when a document omits 'id').
      *
+     * $usage is set to what the call was billed (queries, reads, rows_written),
+     * here and on get() and delete(); a search or a page of documents carries it
+     * as 'usage'.
+     *
      * @param list<array> $documents
+     * @param-out ?array{queries: int, reads: int, rows_written: int} $usage
      * @return list<string>
      */
-    public function put(array $documents): array
+    public function put(array $documents, ?array &$usage = null): array
     {
         $res = $this->http->request('POST', "{$this->path}/documents", body: ['documents' => $documents]);
+        $usage = $res['usage'] ?? null;
         return $res['ids'];
     }
 
@@ -36,12 +42,14 @@ class SearchIndex
      * for missing ids. Both forms ride the batch endpoint.
      *
      * @param string|list<string> $id
+     * @param-out ?array{queries: int, reads: int, rows_written: int} $usage
      */
-    public function get(string|array $id): ?array
+    public function get(string|array $id, ?array &$usage = null): ?array
     {
         $single = !is_array($id);
         $ids = $single ? [$id] : $id;
         $res = $this->http->request('POST', "{$this->path}/documents/get", body: ['ids' => $ids]);
+        $usage = $res['usage'] ?? null;
         $byId = [];
         foreach ($res['documents'] as $doc) {
             $byId[$doc['id']] = $doc;
@@ -55,10 +63,12 @@ class SearchIndex
      * `full` grant. Returns the number actually deleted.
      *
      * @param list<string> $ids
+     * @param-out ?array{queries: int, reads: int, rows_written: int} $usage
      */
-    public function delete(array $ids): int
+    public function delete(array $ids, ?array &$usage = null): int
     {
         $res = $this->http->request('POST', "{$this->path}/documents/delete", body: ['ids' => $ids]);
+        $usage = $res['usage'] ?? null;
         return $res['deleted'];
     }
 

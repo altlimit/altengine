@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Any, AsyncIterator, Dict, Iterator, List, Optional, Sequence, Union
+from typing import Any, AsyncIterator, Callable, Dict, Iterator, List, Optional, Sequence, Union
 
 from ._http import AsyncHttp, Http, seg, ns_seg
 
 Document = Dict[str, Any]
+
+#: Called with what a call was billed: ``{"queries", "reads", "rows_written"}``.
+OnUsage = Callable[[Dict[str, int]], None]
+
+
+def _report_usage(res: Dict[str, Any], on_usage: Optional[OnUsage]) -> None:
+    if on_usage is not None and res.get("usage") is not None:
+        on_usage(res["usage"])
 
 
 class SearchClient:
@@ -70,28 +78,33 @@ class SearchIndex:
         self.name = name
         self._path = f"{ns_base}/idx/{seg(name)}"
 
-    def put(self, documents: Sequence[Document]) -> List[str]:
+    def put(self, documents: Sequence[Document], on_usage: Optional[OnUsage] = None) -> List[str]:
         """Upsert up to 200 documents (see :mod:`altengine.fields` builders).
         Returns their ids in order (server-assigned when a document omits
-        ``id``)."""
+        ``id``). ``on_usage`` is called with what the call was billed, here and
+        on :meth:`get` and :meth:`delete`; a search or a page of documents
+        carries it as ``usage``."""
         res = self._http.request("POST", f"{self._path}/documents", body={"documents": list(documents)})
+        _report_usage(res, on_usage)
         return res["ids"]
 
-    def get(self, doc_id: Union[str, Sequence[str]]) -> Any:
+    def get(self, doc_id: Union[str, Sequence[str]], on_usage: Optional[OnUsage] = None) -> Any:
         """Fetch one document (``None`` when missing), or — passed a list — up
         to 200 documents in one round trip, order-preserving with ``None``
         placeholders for missing ids. Both forms ride the batch endpoint."""
         single = isinstance(doc_id, str)
         ids = [doc_id] if single else list(doc_id)
         res = self._http.request("POST", f"{self._path}/documents/get", body={"ids": ids})
+        _report_usage(res, on_usage)
         by_id = {d["id"]: d for d in res["documents"]}
         docs = [by_id.get(i) for i in ids]
         return docs[0] if single else docs
 
-    def delete(self, ids: Sequence[str]) -> int:
+    def delete(self, ids: Sequence[str], on_usage: Optional[OnUsage] = None) -> int:
         """Delete up to 200 documents by id; missing ids are no-ops. Requires
         a ``full`` grant."""
         res = self._http.request("POST", f"{self._path}/documents/delete", body={"ids": list(ids)})
+        _report_usage(res, on_usage)
         return res["deleted"]
 
     def search(self, query: str = "", **req: Any) -> Dict[str, Any]:
@@ -199,20 +212,23 @@ class AsyncSearchIndex:
         self.name = name
         self._path = f"{ns_base}/idx/{seg(name)}"
 
-    async def put(self, documents: Sequence[Document]) -> List[str]:
+    async def put(self, documents: Sequence[Document], on_usage: Optional[OnUsage] = None) -> List[str]:
         res = await self._http.request("POST", f"{self._path}/documents", body={"documents": list(documents)})
+        _report_usage(res, on_usage)
         return res["ids"]
 
-    async def get(self, doc_id: Union[str, Sequence[str]]) -> Any:
+    async def get(self, doc_id: Union[str, Sequence[str]], on_usage: Optional[OnUsage] = None) -> Any:
         single = isinstance(doc_id, str)
         ids = [doc_id] if single else list(doc_id)
         res = await self._http.request("POST", f"{self._path}/documents/get", body={"ids": ids})
+        _report_usage(res, on_usage)
         by_id = {d["id"]: d for d in res["documents"]}
         docs = [by_id.get(i) for i in ids]
         return docs[0] if single else docs
 
-    async def delete(self, ids: Sequence[str]) -> int:
+    async def delete(self, ids: Sequence[str], on_usage: Optional[OnUsage] = None) -> int:
         res = await self._http.request("POST", f"{self._path}/documents/delete", body={"ids": list(ids)})
+        _report_usage(res, on_usage)
         return res["deleted"]
 
     async def search(self, query: str = "", **req: Any) -> Dict[str, Any]:

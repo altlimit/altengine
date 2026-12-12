@@ -7,6 +7,7 @@ import (
 	"iter"
 	"net/url"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -246,6 +247,30 @@ type FacetResult struct {
 	Values []FacetValueResult `json:"values"`
 }
 
+// CallUsage is what calls to a search index were billed. The emulator reports zeros.
+type CallUsage struct {
+	Queries     int64 `json:"queries"`
+	Reads       int64 `json:"reads"`
+	RowsWritten int64 `json:"rows_written"`
+}
+
+type callUsageKey struct{}
+
+// WithUsage returns a context that adds to u what each search index call made with it is billed:
+// Put, Get, GetMulti, Delete, Search, ListDocuments and the iterators. Calls may run
+// concurrently; read u once they have returned. A call that fails adds nothing.
+func WithUsage(ctx context.Context, u *CallUsage) context.Context {
+	return context.WithValue(ctx, callUsageKey{}, u)
+}
+
+func recordUsage(ctx context.Context, used CallUsage) {
+	if u, ok := ctx.Value(callUsageKey{}).(*CallUsage); ok && u != nil {
+		atomic.AddInt64(&u.Queries, used.Queries)
+		atomic.AddInt64(&u.Reads, used.Reads)
+		atomic.AddInt64(&u.RowsWritten, used.RowsWritten)
+	}
+}
+
 // SearchResponse is a search result page.
 type SearchResponse struct {
 	TotalHits      int         `json:"total_hits"`
@@ -257,6 +282,8 @@ type SearchResponse struct {
 	Facets []FacetResult `json:"facets,omitempty"`
 	// RuleData is free-form data attached by matching query rules.
 	RuleData []any `json:"rule_data,omitempty"`
+	// Usage is what this search was billed.
+	Usage CallUsage `json:"usage"`
 }
 
 // IndexInfo is one index listing row.
@@ -331,6 +358,8 @@ type ListDocumentsOptions struct {
 type DocumentsPage struct {
 	Documents []SearchDocument `json:"documents"`
 	IDs       []string         `json:"ids"`
+	// Usage is what this page was billed.
+	Usage CallUsage `json:"usage"`
 }
 
 // --- client ---
@@ -428,14 +457,19 @@ type SearchIndex struct {
 // (server-assigned when a document omits ID).
 func (i *SearchIndex) Put(ctx context.Context, documents []SearchDocument) ([]string, error) {
 	var out struct {
-		IDs []string `json:"ids"`
+		IDs   []string  `json:"ids"`
+		Usage CallUsage `json:"usage"`
 	}
 	err := i.s.http.do(ctx, request{
 		method: "POST",
 		path:   i.path + "/documents",
 		body:   map[string]any{"documents": documents},
 	}, &out)
-	return out.IDs, err
+	if err != nil {
+		return nil, err
+	}
+	recordUsage(ctx, out.Usage)
+	return out.IDs, nil
 }
 
 // Get fetches one document, or nil (with a nil error) when it doesn't exist.
@@ -453,6 +487,7 @@ func (i *SearchIndex) Get(ctx context.Context, id string) (*SearchDocument, erro
 func (i *SearchIndex) GetMulti(ctx context.Context, ids []string) ([]*SearchDocument, error) {
 	var out struct {
 		Documents []*SearchDocument `json:"documents"`
+		Usage     CallUsage         `json:"usage"`
 	}
 	err := i.s.http.do(ctx, request{
 		method: "POST",
@@ -462,6 +497,7 @@ func (i *SearchIndex) GetMulti(ctx context.Context, ids []string) ([]*SearchDocu
 	if err != nil {
 		return nil, err
 	}
+	recordUsage(ctx, out.Usage)
 	// The wire response omits missing ids; rebuild positional correspondence.
 	byID := make(map[string]*SearchDocument, len(out.Documents))
 	for _, doc := range out.Documents {
@@ -478,14 +514,19 @@ func (i *SearchIndex) GetMulti(ctx context.Context, ids []string) ([]*SearchDocu
 // a full grant. Returns the number actually deleted.
 func (i *SearchIndex) Delete(ctx context.Context, ids []string) (int, error) {
 	var out struct {
-		Deleted int `json:"deleted"`
+		Deleted int       `json:"deleted"`
+		Usage   CallUsage `json:"usage"`
 	}
 	err := i.s.http.do(ctx, request{
 		method: "POST",
 		path:   i.path + "/documents/delete",
 		body:   map[string]any{"ids": ids},
 	}, &out)
-	return out.Deleted, err
+	if err != nil {
+		return 0, err
+	}
+	recordUsage(ctx, out.Usage)
+	return out.Deleted, nil
 }
 
 // Search runs a search request.
@@ -499,6 +540,7 @@ func (i *SearchIndex) Search(ctx context.Context, req SearchRequest) (*SearchRes
 	if err != nil {
 		return nil, err
 	}
+	recordUsage(ctx, out.Usage)
 	return &out, nil
 }
 
@@ -554,6 +596,7 @@ func (i *SearchIndex) ListDocuments(ctx context.Context, opts ListDocumentsOptio
 	if err != nil {
 		return nil, err
 	}
+	recordUsage(ctx, out.Usage)
 	return &out, nil
 }
 

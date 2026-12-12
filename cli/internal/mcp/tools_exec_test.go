@@ -275,12 +275,26 @@ func TestDatastoreAndSearchToolsRoundTrip(t *testing.T) {
 	}
 
 	mustCreate(t, h, "search", "idx")
-	runTool(t, h, "search_put_documents", map[string]any{
+	// The hosted tools report what a call was billed; here it is always zero, but always there.
+	wantUsage := func(tool string, out map[string]any) {
+		t.Helper()
+		u, _ := out["usage"].(map[string]any)
+		for _, metric := range []string{"queries", "reads", "rows_written"} {
+			if v, ok := u[metric].(float64); !ok || v != 0 {
+				t.Fatalf("%s usage = %v, want every metric at 0", tool, out["usage"])
+			}
+		}
+	}
+	put := runTool(t, h, "search_put_documents", map[string]any{
 		"instance": "idx", "index": "products",
 		"documents": []any{map[string]any{"id": "p1", "fields": []any{
 			map[string]any{"name": "title", "type": "text", "value": "blue shoes"},
 		}}},
 	})
+	wantUsage("search_put_documents", put)
+	wantUsage("search_get_documents", runTool(t, h, "search_get_documents", map[string]any{
+		"instance": "idx", "index": "products", "ids": []any{"p1"},
+	}))
 	// limit 0 reaches the engine as 0 (counts only), not the clamp's floor of 1.
 	counts := runTool(t, h, "search_query", map[string]any{
 		"instance": "idx", "index": "products", "query": "shoes", "limit": float64(0),
@@ -294,6 +308,7 @@ func TestDatastoreAndSearchToolsRoundTrip(t *testing.T) {
 	if res, _ := page["results"].([]any); len(res) != 1 {
 		t.Fatalf("search_query without a limit = %v, want the match", page)
 	}
+	wantUsage("search_query", page)
 	dsStats := runTool(t, h, "datastore_get_stats", map[string]any{"instance": "appdb"})
 	if dsStats["document_count"].(float64) != 1 || dsStats["size_bytes"].(float64) <= 0 {
 		t.Fatalf("datastore_get_stats = %v, want 1 document and a size", dsStats)
@@ -313,9 +328,9 @@ func TestDatastoreAndSearchToolsRoundTrip(t *testing.T) {
 	}); !isErr {
 		t.Fatal("search_delete_documents must refuse without confirm")
 	}
-	runTool(t, h, "search_delete_documents", map[string]any{
+	wantUsage("search_delete_documents", runTool(t, h, "search_delete_documents", map[string]any{
 		"instance": "idx", "index": "products", "ids": []any{"p1"}, "confirm": true,
-	})
+	}))
 }
 
 func TestChannelTools(t *testing.T) {

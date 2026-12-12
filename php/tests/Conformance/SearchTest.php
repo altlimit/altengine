@@ -151,6 +151,19 @@ final class SearchTest extends ConformanceTestCase
         }
     }
 
+    public function testCallsReportTheirUsage(): void
+    {
+        $idx = self::$s->index(self::uniq('usage'));
+        $idx->put([['id' => 'a', 'fields' => [['name' => 't', 'type' => 'text', 'value' => 'x']]]], $put);
+        $idx->get('a', $get);
+        $search = $idx->search('x')['usage'];
+        $list = $idx->listDocuments()['usage'];
+        $idx->delete(['a'], $delete);
+        foreach ([$put, $get, $search, $list, $delete] as $usage) {
+            $this->assertSame(['queries', 'reads', 'rows_written'], array_keys($usage));
+        }
+    }
+
     public function testStats(): void
     {
         $stats = self::$idx->stats();

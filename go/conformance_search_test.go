@@ -297,6 +297,28 @@ func TestSearchIndexManagement(t *testing.T) {
 		}
 	})
 
+	t.Run("calls report their usage", func(t *testing.T) {
+		// Read off the wire: the emulator bills nothing, so a missing field would look like a zero.
+		for _, c := range []struct{ method, path, body string }{
+			{"POST", "/documents", `{"documents":[{"id":"u1","fields":[{"name":"title","type":"text","value":"usage"}]}]}`},
+			{"POST", "/documents/get", `{"ids":["u1"]}`},
+			{"GET", "/documents?limit=1", ""},
+			{"GET", "/documents?limit=1&ids_only=true", ""},
+			{"POST", "/search", `{"query":"usage"}`},
+			{"POST", "/documents/delete", `{"ids":["u1"]}`},
+		} {
+			var out struct {
+				Usage map[string]float64 `json:"usage"`
+			}
+			rawCall(t, c.method, "/v1/search/"+s.Instance+"/ns/_default/idx/usage"+c.path, c.body, &out)
+			for _, metric := range []string{"queries", "reads", "rows_written"} {
+				if _, ok := out.Usage[metric]; !ok {
+					t.Errorf("%s %s: usage = %v, want %s", c.method, c.path, out.Usage, metric)
+				}
+			}
+		}
+	})
+
 	t.Run("stats count documents and bytes", func(t *testing.T) {
 		st, err := idx.Stats(ctx(t))
 		if err != nil || st.Name != "products" || st.DocumentCount < 1 || st.SizeBytes <= 0 || st.CreatedAt <= 0 {

@@ -127,6 +127,10 @@ for hit in idx.search_all("shoes"):   # cursor-paged
     ...
 ```
 
+A search and `list_documents` return `usage`, what the call was billed:
+`{"queries", "reads", "rows_written"}`. `put`, `get` and `delete` pass it to a callback:
+`idx.put(docs, on_usage=record)`. The emulator reports zeros.
+
 ## Channels
 
 Server side — mint subscriber tokens, publish, read presence:

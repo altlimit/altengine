@@ -96,6 +96,14 @@ type SearchResponse struct {
 	Cursor         *string        `json:"cursor,omitempty"`
 	Facets         []FacetResult  `json:"facets,omitempty"`
 	RuleData       []any          `json:"rule_data,omitempty"`
+	Usage          CallUsage      `json:"usage"`
+}
+
+// CallUsage has the hosted response's fields. The emulator meters nothing, so it is always zero.
+type CallUsage struct {
+	Queries     int `json:"queries"`
+	Reads       int `json:"reads"`
+	RowsWritten int `json:"rows_written"`
 }
 
 func clamp(v, def, max int) int {

@@ -191,7 +191,7 @@ func (h *Handler) batchGet(w http.ResponseWriter, r *http.Request) error {
 	if docs == nil {
 		docs = []Document{}
 	}
-	common.WriteJSON(w, 200, map[string]any{"documents": docs})
+	common.WriteJSON(w, 200, map[string]any{"documents": docs, "usage": CallUsage{}})
 	return nil
 }
 
@@ -223,7 +223,7 @@ func (h *Handler) putDocs(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	common.WriteJSON(w, 200, map[string]any{"ids": ids})
+	common.WriteJSON(w, 200, map[string]any{"ids": ids, "usage": CallUsage{}})
 	return nil
 }
 
@@ -245,14 +245,14 @@ func (h *Handler) listDocs(w http.ResponseWriter, r *http.Request) error {
 			ids = []string{}
 		}
 		if idsOnly {
-			common.WriteJSON(w, 200, map[string]any{"ids": ids})
+			common.WriteJSON(w, 200, map[string]any{"ids": ids, "usage": CallUsage{}})
 			return nil
 		}
 	}
 	if docs == nil {
 		docs = []Document{}
 	}
-	common.WriteJSON(w, 200, map[string]any{"documents": docs})
+	common.WriteJSON(w, 200, map[string]any{"documents": docs, "usage": CallUsage{}})
 	return nil
 }
 
@@ -271,7 +271,7 @@ func (h *Handler) deleteDocs(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	common.WriteJSON(w, 200, map[string]any{"deleted": n})
+	common.WriteJSON(w, 200, map[string]any{"deleted": n, "usage": CallUsage{}})
 	return nil
 }
 

@@ -66,3 +66,23 @@ describe("searchAll", () => {
     expect(await collect(index(fetchMock as never).searchAll({ query: "x" }))).toEqual([]);
   });
 });
+
+describe("usage", () => {
+  const usage = { queries: 0, reads: 2, rows_written: 0 };
+
+  it("get passes what the call was billed to onUsage", async () => {
+    const idx = index((async () => json({ documents: [{ id: "a", fields: [] }], usage })) as never);
+    const onUsage = vi.fn();
+    expect(await idx.get("a", { onUsage })).toMatchObject({ id: "a" });
+    expect(await idx.get(["a", "b"], { onUsage })).toEqual([{ id: "a", fields: [] }, null]);
+    expect(onUsage.mock.calls).toEqual([[usage], [usage]]);
+  });
+
+  it("the other calls return it", async () => {
+    const idx = index((async () => json({ ids: ["a"], deleted: 1, results: [], usage })) as never);
+    expect((await idx.put([{ fields: [] }])).usage).toEqual(usage);
+    expect((await idx.delete(["a"])).usage).toEqual(usage);
+    expect((await idx.search({ query: "" })).usage).toEqual(usage);
+    expect((await idx.listDocuments({ ids_only: true })).usage).toEqual(usage);
+  });
+});

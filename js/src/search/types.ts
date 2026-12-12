@@ -131,6 +131,13 @@ export interface FacetResult {
   values: FacetValueResult[];
 }
 
+/** What a call was billed. The emulator reports zeros. */
+export interface SearchCallUsage {
+  queries: number;
+  reads: number;
+  rows_written: number;
+}
+
 export interface SearchResponse {
   total_hits: number;
   total_hits_exact: boolean;
@@ -141,6 +148,7 @@ export interface SearchResponse {
   facets?: FacetResult[];
   /** Free-form data attached by matching query rules. */
   rule_data?: unknown[];
+  usage: SearchCallUsage;
 }
 
 export interface IndexInfo {

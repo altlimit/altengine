@@ -63,6 +63,8 @@ Shared payloads live in `fixtures/` so every language exercises identical data.
 - [ ] index stats: document_count and size_bytes > 0; unknown index → NOT_FOUND
 - [ ] usage: the current month by default, `usage` a list, `unattributed` with every metric;
       a period that is not a month → INVALID_ARGUMENT
+- [ ] put, get, delete, search and listDocuments carry `usage` with `queries`, `reads` and
+      `rows_written` (zeros from the emulator)
 - [ ] delete docs → deleted count; delete index (destructive)
 - [ ] namespace isolation via the path (`/ns/{ns}/idx/{index}/…`)
 - [ ] listNamespaces returns namespaces with live indexes (default namespace as "")

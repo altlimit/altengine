@@ -14,6 +14,9 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
 - `GET /v1/search/{instance}/usage` and `GET /v1/datastore/{instance}/usage`, with the MCP tools
   `search_get_usage` and `datastore_get_usage`. The emulator meters nothing, so they answer with
   the hosted response for a month that has no usage.
+- Search, index, get, list and delete responses on a search index carry
+  `usage: { queries, reads, rows_written }`, as the hosted ones do, in the REST API, `env.search`
+  and the MCP tools. The emulator meters nothing, so every count is 0.
 - Auth: `passwordEnabled` (default on; off closes `/signin` and password reset, and sign-up
   takes no password and issues a sign-in code instead), `magicLinkEnabled` + `magicLinkUrl`
   (the sign-in link is printed to the log beside the code), and `allowedEmailDomains`
@@ -26,6 +29,10 @@ Changes that affect how the CLI, the emulator or an SDK is used. Releases are ta
   count and stored size.
 - All SDKs: `usage()` (`Usage` in Go) on a search and a datastore client, for a month's usage by
   index or namespace.
+- All SDKs: what each search index call was billed. A search and a page of documents carry it as
+  `usage` (`Usage` in Go). For the calls that return only ids, documents or a count: Go adds it up
+  in `WithUsage(ctx, &u)`, JS `put` and `delete` return `usage` and `get` takes `onUsage`, Python
+  takes `on_usage`, and PHP sets a by-reference `$usage`.
 - JS: `auth.createAccount(fields)` resolves to `signed_in`, `signin_code_sent` or
   `verification_required`. `signUp` rejects, rather than storing an empty session, when the
   sign-up issued no tokens. `AuthConfig.methods` gains `magic_link`.
