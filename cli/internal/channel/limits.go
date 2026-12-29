@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"math"
 	"regexp"
 
 	"github.com/altlimit/altengine/cli/internal/common"
@@ -11,12 +12,21 @@ const (
 	defaultTTLSeconds   = 3600
 	maxTTLSeconds       = 14400
 	maxPresenceIDBytes  = 128
+
+	maxStreamIDBytes        = 128
+	maxStreamFrameBytes     = 512 * 1024 // 524288
+	defaultStreamPeers      = 2
+	maxStreamPeers          = 16
+	defaultStreamTTLSeconds = 3600
+	maxStreamTTLSeconds     = 14400
+	maxSafeInt              = (1 << 53) - 1
 )
 
 var (
 	channelRe          = regexp.MustCompile(`^[\x20-\x7e]{1,200}$`)
 	reservedChannelRe  = regexp.MustCompile(`^__.*__$`)
 	presenceIDRe       = regexp.MustCompile(`^[\x20-\x7e]{1,128}$`)
+	streamIDRe         = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
 	errMessageTooLarge = common.BadRequest("message exceeds 32768 bytes")
 )
 
@@ -94,4 +104,55 @@ func parsePublishMode(v any) (string, error) {
 		}
 	}
 	return "", common.BadRequest(`invalid publish value; expected true, false, "http", "ws", or "all"`)
+}
+
+func validateStreamID(id string) (string, error) {
+	if len(id) == 0 || len(id) > maxStreamIDBytes {
+		return "", common.BadRequest("stream_id must be 1..128 bytes")
+	}
+	if !streamIDRe.MatchString(id) {
+		return "", common.BadRequest("stream_id may only contain A-Z, a-z, 0-9, _, ., :, and -")
+	}
+	return id, nil
+}
+
+func clampStreamPeers(v any) (int, error) {
+	if v == nil {
+		return defaultStreamPeers, nil
+	}
+	n, ok := v.(float64)
+	if !ok || math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < 2 || n > maxStreamPeers {
+		return 0, common.BadRequest("max_peers must be an integer between 2 and 16")
+	}
+	return int(n), nil
+}
+
+func clampStreamTTL(v any) (int64, error) {
+	if v == nil {
+		return defaultStreamTTLSeconds, nil
+	}
+	n, ok := v.(float64)
+	if !ok || math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
+		return 0, common.BadRequest("ttl_seconds must be a positive number")
+	}
+	ttl := int64(math.Floor(n))
+	if ttl < 1 {
+		ttl = 1
+	}
+	if ttl > maxStreamTTLSeconds {
+		ttl = maxStreamTTLSeconds
+	}
+	return ttl, nil
+}
+
+func validateMaxBytes(v any) (*int64, error) {
+	if v == nil {
+		return nil, nil
+	}
+	n, ok := v.(float64)
+	if !ok || math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n <= 0 || n > maxSafeInt {
+		return nil, common.BadRequest("max_bytes must be a positive integer")
+	}
+	val := int64(n)
+	return &val, nil
 }

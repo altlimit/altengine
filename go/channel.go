@@ -104,9 +104,36 @@ type PresenceResponse struct {
 	Truncated bool             `json:"truncated"`
 }
 
+// StreamRequest mints host and peer tokens for a binary stream relay.
+type StreamRequest struct {
+	// StreamID optionally names the stream (1..128 bytes of A-Z, a-z, 0-9, _, ., :, -).
+	// Generated server-side ("st_<random>") when empty.
+	StreamID string `json:"stream_id,omitempty"`
+	// TTLSeconds defaults to 3600, max 14400.
+	TTLSeconds int `json:"ttl_seconds,omitempty"`
+	// MaxPeers is the maximum concurrent WebSocket peers (2..16, default 2).
+	MaxPeers int `json:"max_peers,omitempty"`
+	// MaxBytes optionally caps total forwarded bytes for the stream.
+	MaxBytes int64 `json:"max_bytes,omitempty"`
+}
+
+// StreamResponse is a minted binary stream relay session.
+type StreamResponse struct {
+	StreamID      string   `json:"stream_id"`
+	ExpiresAt     int64    `json:"expires_at"`
+	MaxPeers      int      `json:"max_peers"`
+	MaxFrameBytes int      `json:"max_frame_bytes"`
+	MaxBytes      int64    `json:"max_bytes,omitempty"`
+	WSEndpoint    string   `json:"ws_endpoint"`
+	HostToken     string   `json:"host_token"`
+	PeerToken     string   `json:"peer_token"`
+	HostProtocols []string `json:"host_protocols"`
+	PeerProtocols []string `json:"peer_protocols"`
+}
+
 // ChannelClient is the server-side client for one channel instance (API-key
-// auth): mint subscriber tokens, publish over HTTP, and read presence. For a
-// managed WebSocket subscriber, use ChannelSocket.
+// auth): mint subscriber tokens, mint binary streams, publish over HTTP, and
+// read presence. For a managed WebSocket subscriber, use ChannelSocket.
 type ChannelClient struct {
 	Instance string
 	http     *transport
@@ -122,6 +149,16 @@ func (c *Client) Channel(instance string) *ChannelClient {
 func (c *ChannelClient) CreateToken(ctx context.Context, req TokenRequest) (*TokenResponse, error) {
 	var out TokenResponse
 	err := c.http.do(ctx, request{method: "POST", path: c.base + "/tokens", body: req}, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// CreateStream mints host and peer tokens for a binary stream relay.
+func (c *ChannelClient) CreateStream(ctx context.Context, req StreamRequest) (*StreamResponse, error) {
+	var out StreamResponse
+	err := c.http.do(ctx, request{method: "POST", path: c.base + "/streams", body: req}, &out)
 	if err != nil {
 		return nil, err
 	}

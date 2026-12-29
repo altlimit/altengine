@@ -43,6 +43,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+p+"/presence", common.Wrap(h.presence))
 	mux.HandleFunc("GET "+p+"/rooms", common.Wrap(h.rooms))
 	mux.HandleFunc("GET "+p+"/subscribe", common.Wrap(h.subscribe))
+	mux.HandleFunc("POST "+p+"/streams", common.Wrap(h.createStream))
+	mux.HandleFunc("GET "+p+"/streams/{streamId}/connect", common.Wrap(h.connectStream))
 }
 
 // rooms lists the instance's live channels. Live is the whole definition: a channel exists

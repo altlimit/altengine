@@ -52,11 +52,17 @@ type room struct {
 
 // Hub is the in-process pub/sub topology for all channel instances.
 type Hub struct {
-	mu    sync.Mutex
-	rooms map[string]*room // key: instanceID + ":" + channel
+	mu      sync.Mutex
+	rooms   map[string]*room       // key: instanceID + ":" + channel
+	streams map[string]*streamRoom // key: instanceID + ":" + streamID
 }
 
-func NewHub() *Hub { return &Hub{rooms: map[string]*room{}} }
+func NewHub() *Hub {
+	return &Hub{
+		rooms:   map[string]*room{},
+		streams: map[string]*streamRoom{},
+	}
+}
 
 func roomKey(instanceID, channel string) string { return instanceID + ":" + channel }
 
